@@ -97,15 +97,8 @@ public:
             String^ expected = (gcnew UTF8Encoding(false))->GetString(want);
             String^ actual = Rules::TextExport(rs);
             File::WriteAllText(Path::Combine(outDir, L"actual_export.txt"), actual, gcnew UTF8Encoding(false));
-            Eq(actual, expected, L"TXT 내보내기가 WorkTool 원본과 같음");
+            Eq(actual, expected, L"조회 결과가 WorkTool 원본과 같음 (전 항목 비교)");
 
-            String^ xlsx = Path::Combine(outDir, L"탁송조회_시험.xlsx");
-            MainForm::WriteXlsx(xlsx, rs);
-            List<Sheet^>^ back = XlsxReader::Read(File::ReadAllBytes(xlsx), 100100);
-            Eq(back[0]->Name, L"탁송조회", L"엑셀 시트 이름");
-            Eq(back[0]->Rows->Count, Rules::Unique(rs)->Count + 1, L"엑셀 줄 수");
-            Eq(back[0]->Rows[0][2], L"주유비용/충전비용(원)", L"엑셀 머리글");
-            Eq(back[0]->Rows[1][2], L"35000", L"엑셀 금액 숫자");
         } catch (Exception^ ex) {
             Expect(false, L"예외: " + ex->ToString());
         }

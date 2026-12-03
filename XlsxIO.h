@@ -1,5 +1,5 @@
 ﻿#pragma once
-// .xlsx 읽기(시트별 행 목록)와 결과 저장용 쓰기
+// .xlsx 읽기 (시트별 행 목록)
 
 namespace Delivery {
 
@@ -213,89 +213,6 @@ public:
             }
         } finally { delete zip; }
         return sheets;
-    }
-};
-
-// 결과 저장. 숫자 칸(Double^)은 숫자로, 나머지는 글자로 적어요.
-ref class XlsxWriter abstract sealed {
-    static void Put(ZipArchive^ zip, String^ name, String^ content) {
-        ZipArchiveEntry^ e = zip->CreateEntry(name, CompressionLevel::Optimal);
-        StreamWriter^ w = gcnew StreamWriter(e->Open(), gcnew UTF8Encoding(false));
-        try { w->Write(content); } finally { delete w; }
-    }
-    static String^ Col(int j) {
-        String^ s = L"";
-        for (int n = j + 1; n > 0; n = (n - 1) / 26) s = Char::ConvertFromUtf32(L'A' + (n - 1) % 26) + s;
-        return s;
-    }
-    static String^ Safe(String^ s) {
-        s = Regex::Replace(s == nullptr ? L"" : s, L"[\\t\\r\\n]+", L" ");
-        s = Regex::Replace(s, L"[\\u0000-\\u001F\\u007F\\uFFFE\\uFFFF]", L"");
-        return SecurityElement::Escape(s);
-    }
-public:
-    static void Write(String^ path, String^ sheetName, List<array<Object^>^>^ rows, array<int>^ widths) {
-        StringBuilder^ sb = gcnew StringBuilder();
-        for (int i = 0; i < rows->Count; ++i) {
-            sb->AppendFormat(L"<row r=\"{0}\">", i + 1);
-            array<Object^>^ row = rows[i];
-            for (int j = 0; j < row->Length; ++j) {
-                Object^ v = row[j];
-                int rowNo = i + 1;
-                String^ addr = Col(j) + rowNo.ToString();
-                if (v == nullptr) continue;
-                Double^ d = dynamic_cast<Double^>(v);
-                if (d != nullptr)
-                    sb->AppendFormat(L"<c r=\"{0}\"{2}><v>{1}</v></c>", addr, d->ToString(Globalization::CultureInfo::InvariantCulture), i == 0 ? L" s=\"1\"" : L"");
-                else
-                    sb->AppendFormat(L"<c r=\"{0}\" t=\"inlineStr\"{2}><is><t xml:space=\"preserve\">{1}</t></is></c>", addr, Safe(v->ToString()), i == 0 ? L" s=\"1\"" : L"");
-            }
-            sb->Append(L"</row>");
-        }
-        StringBuilder^ cols = gcnew StringBuilder();
-        if (widths != nullptr && widths->Length) {
-            cols->Append(L"<cols>");
-            for (int j = 0; j < widths->Length; ++j)
-                cols->AppendFormat(L"<col min=\"{0}\" max=\"{0}\" width=\"{1}\" customWidth=\"1\"/>", j + 1, widths[j]);
-            cols->Append(L"</cols>");
-        }
-        String^ head = L"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
-        String^ sheet = head + L"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
-            L"<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>"
-            + cols->ToString() + L"<sheetData>" + sb->ToString() + L"</sheetData></worksheet>";
-        String^ styles = head + L"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
-            L"<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"맑은 고딕\"/></font><font><b/><sz val=\"11\"/><name val=\"맑은 고딕\"/></font></fonts>"
-            L"<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>"
-            L"<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
-            L"<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
-            L"<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
-            L"<xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs></styleSheet>";
-
-        String^ tmp = path + L".tmp";
-        FileStream^ fs = gcnew FileStream(tmp, FileMode::Create, FileAccess::Write);
-        ZipArchive^ zip = gcnew ZipArchive(fs, ZipArchiveMode::Create);
-        try {
-            Put(zip, L"[Content_Types].xml", head + L"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
-                L"<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
-                L"<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
-                L"<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
-                L"<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
-                L"<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/></Types>");
-            Put(zip, L"_rels/.rels", head + L"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-                L"<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>");
-            Put(zip, L"xl/workbook.xml", head + L"<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "
-                L"xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
-                L"<sheets><sheet name=\"" + SecurityElement::Escape(sheetName) + L"\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
-            Put(zip, L"xl/_rels/workbook.xml.rels", head + L"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-                L"<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>"
-                L"<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>");
-            Put(zip, L"xl/styles.xml", styles);
-            Put(zip, L"xl/worksheets/sheet1.xml", sheet);
-        } finally {
-            delete zip;
-        }
-        if (File::Exists(path)) File::Delete(path);
-        File::Move(tmp, path);
     }
 };
 

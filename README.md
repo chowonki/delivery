@@ -11,7 +11,7 @@ WorkTool 탁송체크와 같은 규칙으로, 탁송 3사 엑셀에서 차량별
 4. 위쪽 단추로 걸러 봐요: 전체 · 금액 확인 · 진행 중 · 제주 출발 · 캐리어탁송 · 렌톡 문의 · 슬랙 답변 · 확인 필요
 5. 노란 줄의 **선택 필요** 칸을 두 번 누르면 일정·탁송비용이 여러 개일 때 맞는 기록을 골라요.
 6. 렌톡 문의 답변은 아래 칸에 `차량번호 - 금액`(X = 0원, 확인중 = 대기)으로 붙여넣고 [답변 반영]을 눌러요.
-7. **차량번호 복사** · **TXT 저장** · **엑셀 저장**. 체크한 줄이 있으면 체크한 줄만 대상이에요.
+7. **차량번호 복사**: 체크한 줄이 있으면 체크한 줄만 복사해요.
    렌톡 문의 목록에서 복사하면 `[제주도출발차량]` · `[일반차량]`으로 나눠서 복사해요.
 
 다른 칸은 두 번 누르면 값이 복사돼요 (숫자는 쉼표 없이). '완료' 체크는 업무 정리용 표시예요.
@@ -27,7 +27,7 @@ WorkTool 탁송체크와 같은 규칙으로, 탁송 3사 엑셀에서 차량별
 - 그 기록이 탁송완료일 때만 금액을 확정하고, 10원 단위로 반올림해요. 부가세는 탁송비용의 10%.
 - 렌톡 J열이 Y면 캐리어탁송(문의 제외), N이면 일반탁송, 비어 있으면 '확인 필요'.
 - 업체는 제목 줄의 항목 이름으로 알아봐요. 한 파일 최대 40MB, 한 시트 최대 100,000행.
-- 이번 버전에는 PDF 저장과 결과 캡처 이미지가 없어요.
+- 결과를 파일로 저장하는 기능은 없어요. 필요한 값은 복사해서 써요.
 
 ## 빌드
 필요: Visual Studio 2022 — **C++를 사용한 데스크톱 개발** + **C++/CLI 지원(v143)**, .NET Framework 4.8 대상 팩
@@ -41,7 +41,7 @@ build.bat
 ```bat
 bin\Release\DeliveryCheckApp.exe --selftest tests\fixtures test-out
 ```
-`test-out\selftest.log`에 결과가 남아요. TXT 내보내기는 WorkTool 원본 JS 규칙으로 만든 `tests\expected_export.txt`와 한 글자도 다르지 않아야 통과해요.
+`test-out\selftest.log`에 결과가 남아요. 조회 결과 전 항목을 탭 구분 글로 만들어 WorkTool 원본 JS 규칙으로 만든 `tests\expected_export.txt`와 한 글자도 다르지 않아야 통과해요.
 시험 파일은 `tests\make_fixtures.py`로 만들어요 (`a_hanbit_encrypted.xlsx` 암호: `fixture-password`).
 
 ## 릴리스
@@ -55,3 +55,4 @@ main에 코드를 올리면 GitHub Actions가 빌드·자체 시험·실행 확�
 - `XlsxIO.h` — .xlsx 읽기·쓰기
 - `Crypto.h` — 암호 걸린 엑셀 풀기 (Agile · Standard)
 - `Launcher/`, `scripts/pack.ps1` — 단일 실행 파일 만들기
+- `assets/app.ico` — 아이콘 (`assets/make_icon.py delivery assets/app.ico`로 다시 만들 수 있어요)

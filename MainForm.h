@@ -23,7 +23,7 @@ public:
         Text = L"엑셀 암호";
         Font = gcnew System::Drawing::Font(L"맑은 고딕", 9.75f);
         FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedDialog;
-        MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+        MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
         StartPosition = FormStartPosition::CenterParent;
         AutoScaleMode = System::Windows::Forms::AutoScaleMode::Dpi;
         ClientSize = System::Drawing::Size(420, 150);
@@ -53,7 +53,7 @@ public:
         Text = title;
         Font = gcnew System::Drawing::Font(L"맑은 고딕", 9.75f);
         FormBorderStyle = System::Windows::Forms::FormBorderStyle::FixedDialog;
-        MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+        MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
         StartPosition = FormStartPosition::CenterParent;
         AutoScaleMode = System::Windows::Forms::AutoScaleMode::Dpi;
         ClientSize = System::Drawing::Size(640, 300);
@@ -109,7 +109,6 @@ public ref class MainForm : public Form {
     List<RadioButton^>^ filterButtons;
     TextBox^ searchBox;
     TextBox^ slackBox;
-    ComboBox^ scopeBox;
     ToolStripStatusLabel^ status;
 
     List<VendorFile^>^ files;
@@ -132,6 +131,7 @@ public:
         filter = L"all";
         filterButtons = gcnew List<RadioButton^>();
         Text = L"탁송체크";
+        try { this->Icon = System::Drawing::Icon::ExtractAssociatedIcon(Application::ExecutablePath); } catch (Exception^) {}
         Font = gcnew System::Drawing::Font(L"맑은 고딕", 9.75f);
         AutoScaleMode = System::Windows::Forms::AutoScaleMode::Dpi;
         ClientSize = System::Drawing::Size(1280, 800);
@@ -261,13 +261,13 @@ private:
         grid->SortCompare += gcnew DataGridViewSortCompareEventHandler(this, &MainForm::OnSortCompare);
         grid->CellToolTipTextNeeded += gcnew DataGridViewCellToolTipTextNeededEventHandler(this, &MainForm::OnTip);
 
-        // 아래: 슬랙 답변 · 복사 · 저장
+        // 아래: 슬랙 답변 · 복사
         TableLayoutPanel^ bottom = gcnew TableLayoutPanel();
         bottom->Dock = DockStyle::Bottom; bottom->Height = 150;
         bottom->Padding = Pad(10, 4, 10, 6);
         bottom->ColumnCount = 2;
-        bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 50));
-        bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 50));
+        bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 70));
+        bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 30));
 
         GroupBox^ g3 = Group(L"슬랙봇 답변 반영 — 한 줄에 '차량번호 - 금액' (X = 0원, 확인중 = 대기)");
         slackBox = gcnew TextBox();
@@ -278,21 +278,10 @@ private:
         sb->Controls->Add(MakeButton(L"답변 반영", gcnew EventHandler(this, &MainForm::OnSlack)));
         g3->Controls->Add(slackBox); g3->Controls->Add(sb);
 
-        GroupBox^ g4 = Group(L"복사·저장 — 체크한 줄이 있으면 체크한 줄만");
+        GroupBox^ g4 = Group(L"복사 — 체크한 줄이 있으면 체크한 줄만");
         FlowLayoutPanel^ out = gcnew FlowLayoutPanel();
         out->Dock = DockStyle::Fill;
         out->Controls->Add(MakeButton(L"차량번호 복사", gcnew EventHandler(this, &MainForm::OnCopyPlates)));
-        Label^ scopeLabel = gcnew Label(); scopeLabel->Text = L"저장 범위"; scopeLabel->AutoSize = true; scopeLabel->Margin = Pad(18, 8, 4, 0);
-        scopeBox = gcnew ComboBox();
-        scopeBox->DropDownStyle = ComboBoxStyle::DropDownList; scopeBox->Width = 150;
-        scopeBox->Items->Add(L"금액 확인 차량"); scopeBox->Items->Add(L"현재 표시 목록"); scopeBox->Items->Add(L"전체 조회 결과");
-        scopeBox->SelectedIndex = 0; scopeBox->Margin = Pad(0, 4, 8, 0);
-        out->Controls->Add(scopeLabel); out->Controls->Add(scopeBox);
-        out->SetFlowBreak(scopeBox, true);
-        out->Controls->Add(MakeButton(L"TXT 저장", gcnew EventHandler(this, &MainForm::OnSaveTxt)));
-        Button^ xb = MakeButton(L"엑셀 저장", gcnew EventHandler(this, &MainForm::OnSaveXlsx));
-        xb->Font = gcnew System::Drawing::Font(Font, FontStyle::Bold);
-        out->Controls->Add(xb);
         g4->Controls->Add(out);
 
         bottom->Controls->Add(g3, 0, 0); bottom->Controls->Add(g4, 1, 0);
@@ -627,7 +616,7 @@ private:
         SetStatus(L"복사했어요: " + text);
     }
 
-    // ───────────── 복사·저장 ─────────────
+    // ───────────── 복사 ─────────────
     List<Result^>^ Picked() {
         List<Result^>^ list = gcnew List<Result^>();
         for each (DataGridViewRow^ row in grid->Rows) {
@@ -635,16 +624,6 @@ private:
             if (v != nullptr && safe_cast<bool>(v)) list->Add(safe_cast<Result^>(row->Tag));
         }
         return list->Count ? list : nullptr;
-    }
-
-    List<Result^>^ ScopeRows() {
-        List<Result^>^ picked = Picked();
-        if (picked != nullptr) return Rules::Unique(picked);
-        if (scopeBox->SelectedIndex == 1) return Rules::Unique(VisibleRows());
-        if (scopeBox->SelectedIndex == 2) return Rules::Unique(results);
-        List<Result^>^ list = gcnew List<Result^>();
-        for each (Result^ r in results) if (String::Equals(r->Status, L"confirmed")) list->Add(r);
-        return Rules::Unique(list);
     }
 
     bool HasResults() {
@@ -671,69 +650,6 @@ private:
         for each (Result^ r in results) if (marked->Contains(r->Plate)) r->Copied = true;
         for each (DataGridViewRow^ row in grid->Rows) PaintRow(row, safe_cast<Result^>(row->Tag));
         SetStatus(String::Format(L"차량번호 {0}대를 복사했어요.", rows->Count));
-    }
-
-    List<Result^>^ RowsToSave() {
-        if (!HasResults()) return nullptr;
-        List<Result^>^ rows = ScopeRows();
-        if (!rows->Count) {
-            MessageBox::Show(this, L"선택한 저장 범위에 차량이 없어요.", Text, MessageBoxButtons::OK, MessageBoxIcon::Information);
-            return nullptr;
-        }
-        int pending = 0;
-        for each (Result^ r in rows) if (Rules::Unresolved(r)) ++pending;
-        if (pending) {
-            MessageBox::Show(this, String::Format(L"{0}대의 일정 또는 탁송비용을 먼저 골라 주세요.\r\n고르지 않은 값을 임의로 저장하지 않아요.\r\n\r\n'확인 필요'에서 노란 줄의 '선택 필요' 칸을 두 번 누르면 골라요.", pending),
-                             L"중첩 일정·탁송비용 선택 필요", MessageBoxButtons::OK, MessageBoxIcon::Warning);
-            return nullptr;
-        }
-        return rows;
-    }
-
-    String^ AskPath(String^ ext, String^ filterText) {
-        SaveFileDialog^ dlg = gcnew SaveFileDialog();
-        dlg->Filter = filterText;
-        dlg->FileName = L"탁송조회_" + DateTime::Now.ToString(L"yyyyMMdd_HHmm", CultureInfo::InvariantCulture) + ext;
-        dlg->OverwritePrompt = true;
-        return dlg->ShowDialog(this) == DlgResult::OK ? dlg->FileName : nullptr;
-    }
-
-    void Saved(String^ path, int count) {
-        SetStatus(String::Format(L"{0}대를 저장했어요: {1}", count, path));
-        if (MessageBox::Show(this, String::Format(L"{0}대를 저장했어요.\r\n{1}\r\n\r\n파일이 있는 폴더를 열까요?", count, path), Text,
-                             MessageBoxButtons::YesNo, MessageBoxIcon::Information) == DlgResult::Yes)
-            System::Diagnostics::Process::Start(L"explorer.exe", L"/select,\"" + path + L"\"");
-    }
-
-    void OnSaveTxt(Object^, EventArgs^) {
-        List<Result^>^ rows = RowsToSave();
-        if (rows == nullptr) return;
-        String^ path = AskPath(L".txt", L"텍스트 (탭 구분) (*.txt)|*.txt");
-        if (path == nullptr) return;
-        try { File::WriteAllText(path, Rules::TextExport(rows), gcnew UTF8Encoding(false)); }
-        catch (Exception^ ex) { MessageBox::Show(this, L"저장하지 못했어요.\r\n" + ex->Message, Text, MessageBoxButtons::OK, MessageBoxIcon::Error); return; }
-        Saved(path, rows->Count);
-    }
-
-    void OnSaveXlsx(Object^, EventArgs^) {
-        List<Result^>^ rows = RowsToSave();
-        if (rows == nullptr) return;
-        String^ path = AskPath(L".xlsx", L"Excel 통합 문서 (*.xlsx)|*.xlsx");
-        if (path == nullptr) return;
-        try { WriteXlsx(path, rows); }
-        catch (Exception^ ex) { MessageBox::Show(this, L"저장하지 못했어요.\r\n" + ex->Message, Text, MessageBoxButtons::OK, MessageBoxIcon::Error); return; }
-        Saved(path, rows->Count);
-    }
-
-public:
-    static void WriteXlsx(String^ path, List<Result^>^ rows) {
-        List<array<Object^>^>^ data = gcnew List<array<Object^>^>();
-        array<String^>^ heads = Rules::Headers();
-        array<Object^>^ h = gcnew array<Object^>(heads->Length);
-        for (int i = 0; i < heads->Length; ++i) h[i] = heads[i];
-        data->Add(h);
-        for each (Result^ r in Rules::Unique(rows)) data->Add(Rules::Values(r));
-        XlsxWriter::Write(path, L"탁송조회", data, gcnew array<int>{ 18, 12, 20, 13, 11, 22, 20, 18, 11, 12, 30, 34, 34 });
     }
 
 private:

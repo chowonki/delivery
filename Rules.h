@@ -620,6 +620,7 @@ public:
         return d != nullptr ? d->ToString(L"R", CultureInfo::InvariantCulture) : v->ToString();
     }
 
+    // 자체 시험에서 WorkTool 원본 결과와 전 항목을 비교할 때 써요.
     static String^ TextExport(List<Result^>^ rows) {
         StringBuilder^ sb = gcnew StringBuilder(L"﻿");
         sb->Append(String::Join(L"\t", Headers()));
