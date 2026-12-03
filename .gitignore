@@ -1,0 +1,9 @@
+bin/
+obj/
+dist/
+*.user
+.vs/
+x64/
+Launcher/payload.bin
+Launcher/version.h
+test-out/
