@@ -271,7 +271,7 @@ private:
         bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 70));
         bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 30));
 
-        GroupBox^ g3 = Group(L"슬랙봇 답변 반영 — 한 줄에 '차량번호 - 금액' (X = 0원, 확인중 = 대기)");
+        GroupBox^ g3 = Group(L"슬랙봇 답변 반영 — 한 줄에 '차량번호 - 금액' (여러 금액은 '1,000 / 2,000 = 3,000', X = 0원, 확인중 = 대기)");
         slackBox = gcnew RichTextBox();
         slackBox->ScrollBars = RichTextBoxScrollBars::Vertical;
         slackBox->DetectUrls = false;

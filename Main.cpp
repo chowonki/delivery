@@ -88,9 +88,14 @@ public:
             for each (Result^ x in rs) if (Rules::Includes(x, L"slack")) slack->Add(x);
             Eq(Rules::InquiryText(Rules::Unique(slack)), L"[일반차량]\n44자5555", L"렌톡 문의 복사에서 제주 출발 차량 제외");
 
-            SlackOutcome^ o = Rules::ApplySlackReplies(L"56라7890 - 15,000\n44자5555 - 확인중\n99하9999 - 1000", rs);
+            SlackOutcome^ o = Rules::ApplySlackReplies(L"56라7890 - 10,000원 / 5,000원 = 15,000원\n44자5555 - 확인중\n99하9999 - 1000", rs);
             Eq(o->Applied, 2, L"슬랙 답변 반영 수"); Eq(o->Issues->Count, 1, L"슬랙 답변 확인할 줄");
-            Eq(Find(rs, L"56라7890", L"")->Amount, 15000.0, L"슬랙 답변 금액");
+            Eq(Find(rs, L"56라7890", L"")->Amount, 15000.0, L"여러 금액이 있는 슬랙 답변은 합계 반영");
+            double slackAmount;
+            Eq(Rules::SlackValue(L"1,004 / 2,004 = 3,008원", slackAmount), 1, L"합계 답변 인식");
+            Eq(slackAmount, 3010.0, L"전달된 합계만 10원 단위로 반올림");
+            Eq(Rules::SlackValue(L"1,000 / 2,000", slackAmount), 0, L"합계가 빠진 여러 금액 답변");
+            Eq(Rules::SlackValue(L"1,000 / 확인중 = 1,000", slackAmount), 0, L"확인 중인 항목이 있는 합계 답변");
             Eq(Rules::StatusLabel(Find(rs, L"44자5555", L"")), L"확인 중", L"슬랙 확인 중");
 
             array<Byte>^ want = File::ReadAllBytes(Path::Combine(Path::GetDirectoryName(dir->TrimEnd(L'\\', L'/')), L"expected_export.txt"));
