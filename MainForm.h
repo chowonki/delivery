@@ -116,12 +116,15 @@ public ref class MainForm : public Form {
     ParsedInput^ parsed;
     String^ filter;
     bool rendering;
+    DataGridViewCell^ checkDragStart;
+    int checkDragRow;
+    bool checkDragValue, checkDragging;
 
     static array<String^>^ FilterKeys;
     static array<String^>^ FilterNames;
     static MainForm() {
         FilterKeys = gcnew array<String^>{ L"all", L"confirmed", L"progress", L"jeju", L"carrier", L"slack", L"slack-replies", L"review" };
-        FilterNames = gcnew array<String^>{ L"전체", L"금액 확인", L"진행 중", L"제주 출발", L"캐리어탁송", L"렌톡 문의 (캐리어 제외)", L"슬랙 답변", L"확인 필요" };
+        FilterNames = gcnew array<String^>{ L"전체", L"금액 확인", L"진행 중", L"제주 출발", L"캐리어탁송", L"렌톡 문의 (캐리어·제주 제외)", L"슬랙 답변", L"확인 필요" };
     }
 
 public:
@@ -258,6 +261,9 @@ private:
             grid->Columns->Add(c);
         }
         grid->CellDoubleClick += gcnew DataGridViewCellEventHandler(this, &MainForm::OnCellDoubleClick);
+        grid->MouseDown += gcnew MouseEventHandler(this, &MainForm::OnCheckMouseDown);
+        grid->MouseMove += gcnew MouseEventHandler(this, &MainForm::OnCheckMouseMove);
+        grid->MouseUp += gcnew MouseEventHandler(this, &MainForm::OnCheckMouseUp);
         grid->CurrentCellDirtyStateChanged += gcnew EventHandler(this, &MainForm::OnDirty);
         grid->CellValueChanged += gcnew DataGridViewCellEventHandler(this, &MainForm::OnCheckChanged);
         grid->SortCompare += gcnew DataGridViewSortCompareEventHandler(this, &MainForm::OnSortCompare);
@@ -271,7 +277,7 @@ private:
         bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 70));
         bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 30));
 
-        GroupBox^ g3 = Group(L"슬랙봇 답변 반영 — 한 줄에 '차량번호 - 금액' (X = 0원, 확인중 = 대기)");
+        GroupBox^ g3 = Group(L"슬랙봇 답변 반영 — 한 줄에 '차량번호 - 금액' (여러 금액은 '1,000 / 2,000 = 3,000', X = 0원, 확인중 = 대기)");
         slackBox = gcnew RichTextBox();
         slackBox->ScrollBars = RichTextBoxScrollBars::Vertical;
         slackBox->DetectUrls = false;
@@ -569,6 +575,59 @@ private:
 
     void OnSearch(Object^, EventArgs^) { RenderGrid(); }
 
+    void OnCheckMouseDown(Object^, MouseEventArgs^ e) {
+        checkDragStart = nullptr;
+        checkDragging = false;
+        if (e->Button != MouseButtons::Left) return;
+
+        DataGridView::HitTestInfo^ hit = grid->HitTest(e->X, e->Y);
+        if (hit->RowIndex < 0 || (hit->ColumnIndex != C_PICK && hit->ColumnIndex != C_DONE)) return;
+
+        checkDragStart = grid->Rows[hit->RowIndex]->Cells[hit->ColumnIndex];
+        checkDragRow = hit->RowIndex;
+        Object^ value = checkDragStart->Value;
+        checkDragValue = value == nullptr || !safe_cast<bool>(value);
+    }
+
+    void OnCheckMouseMove(Object^, MouseEventArgs^ e) {
+        if (e->Button != MouseButtons::Left) {
+            checkDragStart = nullptr;
+            return;
+        }
+        if (checkDragStart == nullptr || checkDragStart->DataGridView != grid) return;
+
+        DataGridView::HitTestInfo^ hit = grid->HitTest(e->X, e->Y);
+        int column = checkDragStart->ColumnIndex;
+        if (hit->RowIndex < 0 || hit->ColumnIndex != column || hit->RowIndex == checkDragRow) return;
+
+        checkDragging = true;
+        int first = Math::Min(checkDragRow, hit->RowIndex);
+        int last = Math::Max(checkDragRow, hit->RowIndex);
+        for (int row = first; row <= last; ++row) {
+            DataGridViewRow^ entry = grid->Rows[row];
+            if (entry->Visible && !Object::Equals(entry->Cells[column]->Value, checkDragValue))
+                entry->Cells[column]->Value = checkDragValue;
+        }
+        checkDragRow = hit->RowIndex;
+    }
+
+    void OnCheckMouseUp(Object^, MouseEventArgs^ e) {
+        if (e->Button != MouseButtons::Left || checkDragStart == nullptr) return;
+        DataGridViewCell^ start = checkDragStart;
+        checkDragStart = nullptr;
+        if (!checkDragging || start->DataGridView != grid) return;
+
+        // Releasing over the starting cell can also trigger the grid's normal click.
+        DataGridView::HitTestInfo^ hit = grid->HitTest(e->X, e->Y);
+        if (hit->RowIndex == start->RowIndex && hit->ColumnIndex == start->ColumnIndex)
+            BeginInvoke(gcnew Action<DataGridViewCell^, bool>(this, &MainForm::FinishCheckDrag), start, checkDragValue);
+    }
+
+    void FinishCheckDrag(DataGridViewCell^ start, bool value) {
+        if (start->DataGridView == grid && !Object::Equals(start->Value, value))
+            start->Value = value;
+    }
+
     void OnDirty(Object^, EventArgs^) {
         if (grid->IsCurrentCellDirty && grid->CurrentCell != nullptr && grid->CurrentCell->ColumnIndex <= C_DONE)
             grid->CommitEdit(DataGridViewDataErrorContexts::Commit);
@@ -642,7 +701,7 @@ private:
         List<Result^>^ rows = Rules::Unique(picked != nullptr ? picked : VisibleRows());
         if (!rows->Count) { SetStatus(L"현재 목록에 복사할 차량이 없어요."); return; }
         String^ text;
-        if (String::Equals(filter, L"slack")) text = Rules::GroupedText(rows);
+        if (String::Equals(filter, L"slack")) text = Rules::InquiryText(rows);
         else {
             List<String^>^ plates = gcnew List<String^>();
             for each (Result^ r in rows) plates->Add(r->Plate);

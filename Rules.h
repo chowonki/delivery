@@ -579,7 +579,7 @@ public:
         if (String::Equals(f, L"progress")) return InProgress(r);
         if (String::Equals(f, L"jeju")) return r->Jeju;
         if (String::Equals(f, L"carrier")) return r->Carrier;
-        if (String::Equals(f, L"slack")) return r->CInquiry && (!r->SlackReviewed || r->SlackPending);
+        if (String::Equals(f, L"slack")) return r->CInquiry && !r->Jeju && (!r->SlackReviewed || r->SlackPending);
         if (String::Equals(f, L"slack-replies")) return r->SlackReviewed;
         if (String::Equals(f, L"review"))
             return (!String::Equals(r->Status, L"confirmed") && !String::Equals(r->Status, L"carrier")) || r->InputDuplicate
@@ -637,7 +637,7 @@ public:
 
     // ── 슬랙봇 답변 ──
     // 반환: 0 = 형식 오류, 1 = 금액, 2 = 확인 중
-    static int SlackValue(String^ value, double% amount) {
+    static int SlackSingleValue(String^ value, double% amount) {
         String^ token = value->Trim();
         if (String::Equals(Regex::Replace(token, L"\\s+", L""), L"확인중")) return 2;
         if (String::Equals(token->ToUpperInvariant(), L"X")) { amount = 0; return 1; }
@@ -647,6 +647,20 @@ public:
         if (!Double::TryParse(Regex::Replace(m->Groups[L"number"]->Value, L"[,.]", L""), NumberStyles::None, CultureInfo::InvariantCulture, n) || n > 9007199254740991.0) return 0;
         amount = Round10(n);
         return 1;
+    }
+
+    static int SlackValue(String^ value, double% amount) {
+        array<String^>^ sides = value->Split(L'=');
+        if (sides->Length == 1) return SlackSingleValue(value, amount);
+        if (sides->Length != 2) return 0;
+
+        array<String^>^ parts = sides[0]->Split(L'/');
+        if (parts->Length < 2) return 0;
+        double ignored;
+        for each (String^ part in parts)
+            if (SlackSingleValue(part, ignored) != 1) return 0;
+
+        return SlackSingleValue(sides[1], amount) == 1 ? 1 : 0;
     }
 
     static SlackOutcome^ ApplySlackReplies(String^ text, List<Result^>^ rows) {
@@ -702,15 +716,10 @@ public:
         return o;
     }
 
-    // 렌톡 문의 목록 복사: [제주도출발차량] → [일반차량]
-    static String^ GroupedText(List<Result^>^ rows) {
-        List<String^>^ jeju = gcnew List<String^>();
-        List<String^>^ other = gcnew List<String^>();
-        for each (Result^ r in rows) (r->Jeju ? jeju : other)->Add(r->Plate);
-        List<String^>^ parts = gcnew List<String^>();
-        if (jeju->Count) parts->Add(L"[제주도출발차량]\n" + String::Join(L"\n", jeju));
-        if (other->Count) parts->Add(L"[일반차량]\n" + String::Join(L"\n", other));
-        return String::Join(L"\n\n", parts);
+    static String^ InquiryText(List<Result^>^ rows) {
+        List<String^>^ plates = gcnew List<String^>();
+        for each (Result^ r in rows) plates->Add(r->Plate);
+        return L"[일반차량]\n" + String::Join(L"\n", plates);
     }
 };
 
