@@ -119,6 +119,10 @@ public ref class MainForm : public Form {
     DataGridViewCell^ checkDragStart;
     int checkDragRow;
     bool checkDragValue, checkDragging;
+    Button^ undoButton;
+    Dictionary<DataGridViewCell^, bool>^ oldChecks = gcnew Dictionary<DataGridViewCell^, bool>();
+    Dictionary<Result^, Result^>^ oldReplies = gcnew Dictionary<Result^, Result^>();
+    bool recordingChecks;
 
     static array<String^>^ FilterKeys;
     static array<String^>^ FilterNames;
@@ -217,6 +221,9 @@ private:
         Button^ reset = MakeButton(L"전체 초기화", gcnew EventHandler(this, &MainForm::OnReset));
         reset->AutoSize = false; reset->Size = System::Drawing::Size(170, 34);
         actions->Controls->Add(reset);
+        undoButton = MakeButton(L"작업 되돌리기", gcnew EventHandler(this, &MainForm::OnUndo));
+        undoButton->Enabled = false;
+        actions->Controls->Add(undoButton);
 
         top->Controls->Add(g1, 0, 0); top->Controls->Add(g2, 1, 0); top->Controls->Add(actions, 2, 0);
 
@@ -328,6 +335,7 @@ private:
     void ClearResults(String^ why) {
         if (results == nullptr) return;
         results = nullptr;
+        ResetUndo();
         grid->Rows->Clear();
         RenderFilters();
         SetStatus(why);
@@ -466,6 +474,7 @@ private:
         results = nullptr;
         vehiclesBox->Clear();
         slackBox->Clear(); searchBox->Clear();
+        ResetUndo();
         grid->Rows->Clear();
         RenderFilters();
         SetStatus(L"모두 지웠어요.");
@@ -532,6 +541,7 @@ private:
     }
 
     void RenderGrid() {
+        ResetUndo();
         rendering = true;
         try {
             grid->SuspendLayout();
@@ -578,6 +588,7 @@ private:
     void OnCheckMouseDown(Object^, MouseEventArgs^ e) {
         checkDragStart = nullptr;
         checkDragging = false;
+        recordingChecks = false;
         if (e->Button != System::Windows::Forms::MouseButtons::Left) return;
 
         DataGridView::HitTestInfo^ hit = grid->HitTest(e->X, e->Y);
@@ -600,19 +611,29 @@ private:
         int column = checkDragStart->ColumnIndex;
         if (hit->RowIndex < 0 || hit->ColumnIndex != column || hit->RowIndex == checkDragRow) return;
 
+        if (!checkDragging) {
+            ResetUndo();
+            recordingChecks = true;
+        }
         checkDragging = true;
         int first = Math::Min(checkDragRow, hit->RowIndex);
         int last = Math::Max(checkDragRow, hit->RowIndex);
         for (int row = first; row <= last; ++row) {
             DataGridViewRow^ entry = grid->Rows[row];
             if (entry->Visible && !Object::Equals(entry->Cells[column]->Value, checkDragValue))
-                entry->Cells[column]->Value = checkDragValue;
+            {
+                DataGridViewCell^ cell = entry->Cells[column];
+                if (!oldChecks->ContainsKey(cell)) oldChecks->Add(cell, Convert::ToBoolean(cell->Value));
+                cell->Value = checkDragValue;
+                undoButton->Enabled = true;
+            }
         }
         checkDragRow = hit->RowIndex;
     }
 
     void OnCheckMouseUp(Object^, MouseEventArgs^ e) {
         if (e->Button != System::Windows::Forms::MouseButtons::Left || checkDragStart == nullptr) return;
+        recordingChecks = false;
         DataGridViewCell^ start = checkDragStart;
         checkDragStart = nullptr;
         if (!checkDragging || start->DataGridView != grid) return;
@@ -634,7 +655,9 @@ private:
     }
 
     void OnCheckChanged(Object^, DataGridViewCellEventArgs^ e) {
-        if (rendering || e->RowIndex < 0 || e->ColumnIndex != C_DONE) return;
+        if (rendering || e->RowIndex < 0 || e->ColumnIndex > C_DONE || e->ColumnIndex < 0) return;
+        if (!recordingChecks && checkDragStart != nullptr && !checkDragging) ResetUndo();
+        if (e->ColumnIndex != C_DONE) return;
         DataGridViewRow^ row = grid->Rows[e->RowIndex];
         Result^ r = safe_cast<Result^>(row->Tag);
         Object^ v = row->Cells[C_DONE]->Value;
@@ -662,6 +685,7 @@ private:
             ChoiceDialog^ dlg = gcnew ChoiceDialog(schedule ? L"탁송일정 고르기" : L"탁송비용 고르기", r->Plate,
                                                    schedule ? r->ScheduleCandidates : r->FeeCandidates, !schedule);
             if (dlg->ShowDialog(this) == DlgResult::OK && dlg->ChosenId >= 0) {
+                ResetUndo();
                 Rules::UseCandidate(r, schedule, dlg->ChosenId);
                 RefreshRow(r);
                 RenderFilters();
@@ -717,11 +741,48 @@ private:
 
 private:
     // ───────────── 슬랙봇 답변 ─────────────
+    static void CopyReply(Result^ to, Result^ from) {
+        to->SlackReviewed = from->SlackReviewed; to->SlackPending = from->SlackPending;
+        to->HasSlackAmount = from->HasSlackAmount; to->SlackAmount = from->SlackAmount;
+        to->HasAmount = from->HasAmount; to->Amount = from->Amount;
+        to->Status = from->Status; to->Meaning = from->Meaning;
+    }
+
+    void ResetUndo() {
+        oldChecks->Clear();
+        oldReplies->Clear();
+        if (undoButton != nullptr) undoButton->Enabled = false;
+    }
+
+    void OnUndo(Object^, EventArgs^) {
+        if (oldReplies->Count) {
+            for each (KeyValuePair<Result^, Result^> entry in oldReplies)
+                CopyReply(entry.Key, entry.Value);
+            RenderAll();
+        } else {
+            for each (KeyValuePair<DataGridViewCell^, bool> entry in oldChecks)
+                if (entry.Key->DataGridView == grid) entry.Key->Value = entry.Value;
+        }
+        ResetUndo();
+        SetStatus(L"마지막 작업을 되돌렸어요.");
+    }
+
     void OnSlack(Object^, EventArgs^) {
         if (!HasResults()) return;
         if (!slackBox->Text->Trim()->Length) { SetStatus(L"슬랙봇 답변을 붙여넣어 주세요."); return; }
+        auto before = gcnew Dictionary<Result^, Result^>();
+        for each (Result^ row in results) {
+            if (!row->CInquiry) continue;
+            Result^ snapshot = gcnew Result();
+            CopyReply(snapshot, row);
+            before->Add(row, snapshot);
+        }
         SlackOutcome^ o = Rules::ApplySlackReplies(slackBox->Text, results);
-        RenderAll();
+        if (o->Applied) {
+            RenderAll();
+            oldReplies = before;
+            undoButton->Enabled = true;
+        }
         String^ msg = String::Format(L"{0}대에 답변을 반영했어요.", o->Applied);
         if (o->Issues->Count)
             MessageBox::Show(this, msg + L"\r\n\r\n확인할 줄:\r\n" + String::Join(L"\r\n", o->Issues), Text, MessageBoxButtons::OK, MessageBoxIcon::Warning);
