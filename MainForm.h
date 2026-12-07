@@ -578,7 +578,7 @@ private:
     void OnCheckMouseDown(Object^, MouseEventArgs^ e) {
         checkDragStart = nullptr;
         checkDragging = false;
-        if (e->Button != MouseButtons::Left) return;
+        if (e->Button != System::Windows::Forms::MouseButtons::Left) return;
 
         DataGridView::HitTestInfo^ hit = grid->HitTest(e->X, e->Y);
         if (hit->RowIndex < 0 || (hit->ColumnIndex != C_PICK && hit->ColumnIndex != C_DONE)) return;
@@ -590,7 +590,7 @@ private:
     }
 
     void OnCheckMouseMove(Object^, MouseEventArgs^ e) {
-        if (e->Button != MouseButtons::Left) {
+        if (e->Button != System::Windows::Forms::MouseButtons::Left) {
             checkDragStart = nullptr;
             return;
         }
@@ -612,7 +612,7 @@ private:
     }
 
     void OnCheckMouseUp(Object^, MouseEventArgs^ e) {
-        if (e->Button != MouseButtons::Left || checkDragStart == nullptr) return;
+        if (e->Button != System::Windows::Forms::MouseButtons::Left || checkDragStart == nullptr) return;
         DataGridViewCell^ start = checkDragStart;
         checkDragStart = nullptr;
         if (!checkDragging || start->DataGridView != grid) return;
