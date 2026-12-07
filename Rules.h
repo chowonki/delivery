@@ -579,7 +579,7 @@ public:
         if (String::Equals(f, L"progress")) return InProgress(r);
         if (String::Equals(f, L"jeju")) return r->Jeju;
         if (String::Equals(f, L"carrier")) return r->Carrier;
-        if (String::Equals(f, L"slack")) return r->CInquiry && (!r->SlackReviewed || r->SlackPending);
+        if (String::Equals(f, L"slack")) return r->CInquiry && !r->Jeju && (!r->SlackReviewed || r->SlackPending);
         if (String::Equals(f, L"slack-replies")) return r->SlackReviewed;
         if (String::Equals(f, L"review"))
             return (!String::Equals(r->Status, L"confirmed") && !String::Equals(r->Status, L"carrier")) || r->InputDuplicate
@@ -702,15 +702,10 @@ public:
         return o;
     }
 
-    // 렌톡 문의 목록 복사: [제주도출발차량] → [일반차량]
-    static String^ GroupedText(List<Result^>^ rows) {
-        List<String^>^ jeju = gcnew List<String^>();
-        List<String^>^ other = gcnew List<String^>();
-        for each (Result^ r in rows) (r->Jeju ? jeju : other)->Add(r->Plate);
-        List<String^>^ parts = gcnew List<String^>();
-        if (jeju->Count) parts->Add(L"[제주도출발차량]\n" + String::Join(L"\n", jeju));
-        if (other->Count) parts->Add(L"[일반차량]\n" + String::Join(L"\n", other));
-        return String::Join(L"\n\n", parts);
+    static String^ InquiryText(List<Result^>^ rows) {
+        List<String^>^ plates = gcnew List<String^>();
+        for each (Result^ r in rows) plates->Add(r->Plate);
+        return L"[일반차량]\n" + String::Join(L"\n", plates);
     }
 };
 

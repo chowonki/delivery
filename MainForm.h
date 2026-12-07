@@ -121,7 +121,7 @@ public ref class MainForm : public Form {
     static array<String^>^ FilterNames;
     static MainForm() {
         FilterKeys = gcnew array<String^>{ L"all", L"confirmed", L"progress", L"jeju", L"carrier", L"slack", L"slack-replies", L"review" };
-        FilterNames = gcnew array<String^>{ L"전체", L"금액 확인", L"진행 중", L"제주 출발", L"캐리어탁송", L"렌톡 문의 (캐리어 제외)", L"슬랙 답변", L"확인 필요" };
+        FilterNames = gcnew array<String^>{ L"전체", L"금액 확인", L"진행 중", L"제주 출발", L"캐리어탁송", L"렌톡 문의 (캐리어·제주 제외)", L"슬랙 답변", L"확인 필요" };
     }
 
 public:
@@ -642,7 +642,7 @@ private:
         List<Result^>^ rows = Rules::Unique(picked != nullptr ? picked : VisibleRows());
         if (!rows->Count) { SetStatus(L"현재 목록에 복사할 차량이 없어요."); return; }
         String^ text;
-        if (String::Equals(filter, L"slack")) text = Rules::GroupedText(rows);
+        if (String::Equals(filter, L"slack")) text = Rules::InquiryText(rows);
         else {
             List<String^>^ plates = gcnew List<String^>();
             for each (Result^ r in rows) plates->Add(r->Plate);
