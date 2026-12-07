@@ -101,14 +101,14 @@ public ref class MainForm : public Form {
     literal int C_SOURCE = 14;
     literal int MAX_FILE_BYTES = 40 * 1024 * 1024;
 
-    TextBox^ vehiclesBox;
+    RichTextBox^ vehiclesBox;
     Label^ vehiclesInfo;
     ListView^ fileList;
     DataGridView^ grid;
     FlowLayoutPanel^ filterBar;
     List<RadioButton^>^ filterButtons;
     TextBox^ searchBox;
-    TextBox^ slackBox;
+    RichTextBox^ slackBox;
     ToolStripStatusLabel^ status;
 
     List<VendorFile^>^ files;
@@ -176,9 +176,11 @@ private:
         top->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 16));
 
         GroupBox^ g1 = Group(L"① 차량목록 — 한 줄에 한 대 (날짜·시간 붙은 줄도 돼요)");
-        vehiclesBox = gcnew TextBox();
-        vehiclesBox->Multiline = true; vehiclesBox->ScrollBars = ScrollBars::Vertical;
-        vehiclesBox->AcceptsReturn = true; vehiclesBox->Dock = DockStyle::Fill;
+        vehiclesBox = gcnew RichTextBox();
+        vehiclesBox->ScrollBars = RichTextBoxScrollBars::Vertical;
+        vehiclesBox->DetectUrls = false;
+        vehiclesBox->MaxLength = 32767;
+        vehiclesBox->Dock = DockStyle::Fill;
         vehiclesBox->TextChanged += gcnew EventHandler(this, &MainForm::OnInputChanged);
         vehiclesInfo = gcnew Label();
         vehiclesInfo->Dock = DockStyle::Bottom; vehiclesInfo->Height = 22;
@@ -270,8 +272,10 @@ private:
         bottom->ColumnStyles->Add(gcnew ColumnStyle(SizeType::Percent, 30));
 
         GroupBox^ g3 = Group(L"슬랙봇 답변 반영 — 한 줄에 '차량번호 - 금액' (X = 0원, 확인중 = 대기)");
-        slackBox = gcnew TextBox();
-        slackBox->Multiline = true; slackBox->ScrollBars = ScrollBars::Vertical; slackBox->AcceptsReturn = true;
+        slackBox = gcnew RichTextBox();
+        slackBox->ScrollBars = RichTextBoxScrollBars::Vertical;
+        slackBox->DetectUrls = false;
+        slackBox->MaxLength = 32767;
         slackBox->Dock = DockStyle::Fill;
         FlowLayoutPanel^ sb = gcnew FlowLayoutPanel();
         sb->Dock = DockStyle::Right; sb->Width = 110; sb->Padding = Pad(8, 0, 0, 0);
