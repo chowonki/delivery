@@ -116,6 +116,9 @@ public ref class MainForm : public Form {
     ParsedInput^ parsed;
     String^ filter;
     bool rendering;
+    DataGridViewCell^ checkDragStart;
+    int checkDragRow;
+    bool checkDragValue, checkDragging;
 
     static array<String^>^ FilterKeys;
     static array<String^>^ FilterNames;
@@ -258,6 +261,9 @@ private:
             grid->Columns->Add(c);
         }
         grid->CellDoubleClick += gcnew DataGridViewCellEventHandler(this, &MainForm::OnCellDoubleClick);
+        grid->MouseDown += gcnew MouseEventHandler(this, &MainForm::OnCheckMouseDown);
+        grid->MouseMove += gcnew MouseEventHandler(this, &MainForm::OnCheckMouseMove);
+        grid->MouseUp += gcnew MouseEventHandler(this, &MainForm::OnCheckMouseUp);
         grid->CurrentCellDirtyStateChanged += gcnew EventHandler(this, &MainForm::OnDirty);
         grid->CellValueChanged += gcnew DataGridViewCellEventHandler(this, &MainForm::OnCheckChanged);
         grid->SortCompare += gcnew DataGridViewSortCompareEventHandler(this, &MainForm::OnSortCompare);
@@ -568,6 +574,59 @@ private:
     }
 
     void OnSearch(Object^, EventArgs^) { RenderGrid(); }
+
+    void OnCheckMouseDown(Object^, MouseEventArgs^ e) {
+        checkDragStart = nullptr;
+        checkDragging = false;
+        if (e->Button != MouseButtons::Left) return;
+
+        DataGridView::HitTestInfo^ hit = grid->HitTest(e->X, e->Y);
+        if (hit->RowIndex < 0 || (hit->ColumnIndex != C_PICK && hit->ColumnIndex != C_DONE)) return;
+
+        checkDragStart = grid->Rows[hit->RowIndex]->Cells[hit->ColumnIndex];
+        checkDragRow = hit->RowIndex;
+        Object^ value = checkDragStart->Value;
+        checkDragValue = value == nullptr || !safe_cast<bool>(value);
+    }
+
+    void OnCheckMouseMove(Object^, MouseEventArgs^ e) {
+        if (e->Button != MouseButtons::Left) {
+            checkDragStart = nullptr;
+            return;
+        }
+        if (checkDragStart == nullptr || checkDragStart->DataGridView != grid) return;
+
+        DataGridView::HitTestInfo^ hit = grid->HitTest(e->X, e->Y);
+        int column = checkDragStart->ColumnIndex;
+        if (hit->RowIndex < 0 || hit->ColumnIndex != column || hit->RowIndex == checkDragRow) return;
+
+        checkDragging = true;
+        int first = Math::Min(checkDragRow, hit->RowIndex);
+        int last = Math::Max(checkDragRow, hit->RowIndex);
+        for (int row = first; row <= last; ++row) {
+            DataGridViewRow^ entry = grid->Rows[row];
+            if (entry->Visible && !Object::Equals(entry->Cells[column]->Value, checkDragValue))
+                entry->Cells[column]->Value = checkDragValue;
+        }
+        checkDragRow = hit->RowIndex;
+    }
+
+    void OnCheckMouseUp(Object^, MouseEventArgs^ e) {
+        if (e->Button != MouseButtons::Left || checkDragStart == nullptr) return;
+        DataGridViewCell^ start = checkDragStart;
+        checkDragStart = nullptr;
+        if (!checkDragging || start->DataGridView != grid) return;
+
+        // Releasing over the starting cell can also trigger the grid's normal click.
+        DataGridView::HitTestInfo^ hit = grid->HitTest(e->X, e->Y);
+        if (hit->RowIndex == start->RowIndex && hit->ColumnIndex == start->ColumnIndex)
+            BeginInvoke(gcnew Action<DataGridViewCell^, bool>(this, &MainForm::FinishCheckDrag), start, checkDragValue);
+    }
+
+    void FinishCheckDrag(DataGridViewCell^ start, bool value) {
+        if (start->DataGridView == grid && !Object::Equals(start->Value, value))
+            start->Value = value;
+    }
 
     void OnDirty(Object^, EventArgs^) {
         if (grid->IsCurrentCellDirty && grid->CurrentCell != nullptr && grid->CurrentCell->ColumnIndex <= C_DONE)
