@@ -1,4 +1,4 @@
-# 탁송체크 (C++ WinForms)
+# 탁송체크 (C# WinForms)
 
 WorkTool 탁송체크와 같은 규칙으로, 탁송 3사 엑셀에서 차량별 주유비·탁송일정·탁송비용을 찾아 주는 Windows 프로그램이에요.
 `DeliveryCheck.exe` 파일 하나만 받아서 실행하면 돼요 (Windows 10/11, .NET Framework 4.8).
@@ -30,16 +30,18 @@ WorkTool 탁송체크와 같은 규칙으로, 탁송 3사 엑셀에서 차량별
 - 결과를 파일로 저장하는 기능은 없어요. 필요한 값은 복사해서 써요.
 
 ## 빌드
-필요: Visual Studio 2022 — **C++를 사용한 데스크톱 개발** + **C++/CLI 지원(v143)**, .NET Framework 4.8 대상 팩
+C# · WinForms · .NET Framework 4.8 (Windows 10/11에 기본으로 들어 있어요). 외부 라이브러리 없이 exe 하나로 동작해요.
+
+필요: [.NET SDK](https://dotnet.microsoft.com/download) (8 이상)
 
 ```bat
 build.bat
 ```
-결과: `dist\DeliveryCheck.exe`
+결과: `bin\Release\DeliveryCheck.exe`
 
 ### 자체 시험
 ```bat
-bin\Release\DeliveryCheckApp.exe --selftest tests\fixtures test-out
+bin\Release\DeliveryCheck.exe --selftest tests\fixtures test-out
 ```
 `test-out\selftest.log`에 결과가 남아요. 조회 결과 전 항목을 탭 구분 글로 만들어 WorkTool 원본 JS 규칙으로 만든 `tests\expected_export.txt`와 한 글자도 다르지 않아야 통과해요.
 시험 파일은 `tests\make_fixtures.py`로 만들어요 (`a_hanbit_encrypted.xlsx` 암호: `fixture-password`).
@@ -49,10 +51,9 @@ main에 코드를 올리면 GitHub Actions가 빌드·자체 시험·실행 확�
 새 버전을 내려면 `VERSION`을 올려요.
 
 ## 파일
-- `Main.cpp` — 시작점 · 자체 시험
-- `MainForm.h` — 화면
-- `Rules.h` — 조회 규칙 (WorkTool dispatch.js 이식)
-- `XlsxIO.h` — .xlsx 읽기·쓰기
-- `Crypto.h` — 암호 걸린 엑셀 풀기 (Agile · Standard)
-- `Launcher/`, `scripts/pack.ps1` — 단일 실행 파일 만들기
+- `src/Rules.cs` — 조회 규칙 (WorkTool dispatch.js 이식)
+- `src/MainForm.cs` — 화면
+- `src/XlsxReader.cs` — .xlsx 읽기
+- `src/Crypto.cs` — 암호 걸린 엑셀 풀기 (Agile · Standard)
+- `src/SelfTest.cs` — 자체 시험
 - `assets/app.ico` — 아이콘 (`assets/make_icon.py delivery assets/app.ico`로 다시 만들 수 있어요)

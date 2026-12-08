@@ -1,3 +1,0 @@
-// payload.bin은 scripts/pack.ps1이 만들어요 (앱 + VC++ 런타임 DLL).
-1 ICON "..\\assets\\app.ico"
-1 RCDATA "payload.bin"

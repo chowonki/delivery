@@ -1,10 +1,9 @@
 * text=auto
 *.bat text eol=crlf
-*.cpp text eol=crlf
-*.vcxproj text eol=crlf
-*.c text eol=crlf
-*.rc text eol=crlf
+*.cs text eol=crlf
+*.csproj text eol=crlf
 *.ps1 text eol=crlf
-*.h text eol=crlf
+*.ico binary
+*.png binary
 *.xlsx binary
 tests/expected_export.txt -text

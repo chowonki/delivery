@@ -1,6 +1,6 @@
 name: Build & Release
 
-# main에 코드가 바뀌면 빌드·자체 시험을 하고, v{VERSION} 릴리스가 아직 없으면 만들어요.
+# main에 코드가 바뀌면 빌드·자체 시험·실행 확인을 하고, v{VERSION} 릴리스가 아직 없으면 만들어요.
 # (README만 바꾸면 빌드하지 않아요.)
 on:
   push:
@@ -17,43 +17,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: microsoft/setup-msbuild@v2
-
       - name: Build
-        run: msbuild DeliveryCheck.vcxproj /p:Configuration=Release /p:Platform=x64 /m /v:m
+        run: dotnet build DeliveryCheck.csproj -c Release
 
       - name: Self test
         shell: pwsh
         run: |
-          $p = Start-Process bin\Release\DeliveryCheckApp.exe -ArgumentList '--selftest', "$PWD\tests\fixtures", "$PWD\test-out" -Wait -PassThru
+          $p = Start-Process bin\Release\DeliveryCheck.exe -ArgumentList '--selftest', "$PWD\tests\fixtures", "$PWD\test-out" -Wait -PassThru
           if (Test-Path test-out\selftest.log) { Get-Content test-out\selftest.log -Encoding utf8 }
-          if ($p.ExitCode -ne 0) {
-            if (Test-Path test-out\actual_export.txt) { Get-Content test-out\actual_export.txt -Encoding utf8 }
-            throw "자체 시험 실패: $($p.ExitCode)건"
-          }
-
-      - name: Pack single exe
-        shell: pwsh
-        run: ./scripts/pack.ps1
+          if ($p.ExitCode -ne 0) { throw "자체 시험 실패: $($p.ExitCode)건" }
 
       - name: Smoke test
         shell: pwsh
         run: |
-          $p = Start-Process dist\DeliveryCheck.exe -PassThru
-          $p.WaitForExit(30000) | Out-Null
+          $p = Start-Process bin\Release\DeliveryCheck.exe -PassThru
           Start-Sleep 8
-          $app = Get-Process DeliveryCheckApp -ErrorAction SilentlyContinue
-          Get-ChildItem "$env:LOCALAPPDATA\DeliveryCheck" -Recurse | Format-Table FullName, Length
-          if (-not $app) { throw '앱이 실행되지 않았어요.' }
-          if ($app.HasExited) { throw "앱이 바로 꺼졌어요: $($app.ExitCode)" }
-          Write-Host "실행 확인: $($app.MainWindowTitle)"
-          $app | Stop-Process -Force
-          (Get-Item dist\DeliveryCheck.exe).Length
+          $p.Refresh()
+          if ($p.HasExited) { throw "앱이 바로 꺼졌어요: $($p.ExitCode)" }
+          Write-Host "실행 확인: $($p.MainWindowTitle)"
+          $p | Stop-Process -Force
+          (Get-Item bin\Release\DeliveryCheck.exe).Length
 
       - uses: actions/upload-artifact@v4
         with:
           name: DeliveryCheck
-          path: dist/DeliveryCheck.exe
+          path: bin/Release/DeliveryCheck.exe
 
       - name: Release
         if: github.event_name == 'push'
@@ -61,13 +49,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $notes = @"
-          탁송 3사(한빛탁송·오픈마일·렌톡) 엑셀에서 차량별 주유비·탁송일정·탁송비용을 찾아 주는 Windows 프로그램이에요.
-
-          - DeliveryCheck.exe 하나만 받아서 실행하면 돼요 (Windows 10/11, .NET Framework 4.8).
-          - WorkTool 탁송체크와 같은 규칙이에요. 열기 암호가 걸린 엑셀도 열 수 있어요.
-          "@
           $tag = 'v' + (Get-Content VERSION -Raw).Trim()
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) { Write-Host "$tag 릴리스가 이미 있어요. 새로 올리려면 VERSION을 올려 주세요."; exit 0 }
-          gh release create $tag dist\DeliveryCheck.exe --target $env:GITHUB_SHA --title "탁송체크 $tag" --notes $notes
+          $notes = @"
+          탁송 3사(한빛탁송·오픈마일·렌톡) 엑셀에서 차량별 주유비·탁송일정·탁송비용을 찾아 주는 Windows 프로그램이에요.
+
+          - DeliveryCheck.exe 하나만 받아서 실행하면 돼요 (Windows 10/11 · .NET Framework 4.8 기본 포함).
+          - v2.0.0부터 C#으로 다시 만들었어요. 압축을 풀어 두는 과정 없이 바로 실행돼요.
+          "@
+          gh release create $tag bin\Release\DeliveryCheck.exe --target $env:GITHUB_SHA --title "탁송체크 $tag" --notes $notes
