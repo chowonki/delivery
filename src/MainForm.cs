@@ -89,7 +89,7 @@ namespace DeliveryCheck
         DataGridView grid;
         readonly List<RadioButton> filterButtons = new List<RadioButton>();
         TextBox searchBox;
-        ToolStripStatusLabel status;
+        ToolStripStatusLabel status, totals;
         Button undoButton;
 
         readonly List<VendorFile> files = new List<VendorFile>();
@@ -97,6 +97,7 @@ namespace DeliveryCheck
         ParsedInput parsed;
         string filter = "all";
         bool rendering;
+        string lastPassword;   // 실행 중에만 기억해요 (파일·설정에 남기지 않아요)
 
         // 체크 칸 끌어서 여러 줄 체크
         DataGridViewCell checkDragStart;
@@ -122,6 +123,15 @@ namespace DeliveryCheck
             UpdateVehicleInfo();
             RenderFilters();
             SetStatus("차량목록을 붙여넣고 업체 파일을 첨부한 뒤 [차량 조회]를 눌러요.");
+            FormClosing += OnFormClosing;
+        }
+
+        void OnFormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (results == null || !results.Any(r => r.Done || r.SlackReviewed || r.Copied)) return;
+            if (MessageBox.Show(this, "완료 표시·복사 표시·슬랙 답변 반영 내용은 닫으면 사라져요. 닫을까요?", Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                e.Cancel = true;
         }
 
         // ───────────── 화면 구성 ─────────────
@@ -240,12 +250,15 @@ namespace DeliveryCheck
             var g4 = Group("복사 — 체크한 줄이 있으면 체크한 줄만");
             var outPanel = new FlowLayoutPanel { Dock = DockStyle.Fill };
             outPanel.Controls.Add(MakeButton("차량번호 복사", OnCopyPlates));
+            outPanel.Controls.Add(MakeButton("표 복사", OnCopyTable));
             g4.Controls.Add(outPanel);
             bottom.Controls.Add(g3, 0, 0); bottom.Controls.Add(g4, 1, 0);
 
             var strip = new StatusStrip();
             status = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+            totals = new ToolStripStatusLabel { TextAlign = ContentAlignment.MiddleRight, Font = new Font(Font, FontStyle.Bold) };
             strip.Items.Add(status);
+            strip.Items.Add(totals);
 
             // Dock은 나중에 넣은 컨트롤부터 자리를 잡아요.
             Controls.Add(grid);
@@ -272,6 +285,7 @@ namespace DeliveryCheck
             ResetUndo();
             grid.Rows.Clear();
             RenderFilters();
+            UpdateTotals();
             SetStatus(why);
         }
 
@@ -336,6 +350,11 @@ namespace DeliveryCheck
                 throw new InvalidOperationException(".xlsx 파일만 지원해요. 예전 .xls 파일이면 엑셀에서 .xlsx로 저장해 주세요.");
             if (info.Length > MaxFileBytes) throw new InvalidOperationException("한 파일은 40MB까지 지원해요.");
             byte[] bytes = File.ReadAllBytes(path);
+            if (OfficeCrypto.IsEncrypted(bytes) && lastPassword != null)
+            {
+                try { bytes = OfficeCrypto.Decrypt(bytes, lastPassword); }
+                catch (WrongPasswordException) { }
+            }
             if (OfficeCrypto.IsEncrypted(bytes))
             {
                 bool retry = false;
@@ -346,7 +365,7 @@ namespace DeliveryCheck
                         Cursor = Cursors.Default;
                         if (dlg.ShowDialog(this) != DialogResult.OK) return null;
                         Cursor = Cursors.WaitCursor;
-                        try { bytes = OfficeCrypto.Decrypt(bytes, dlg.Password); break; }
+                        try { bytes = OfficeCrypto.Decrypt(bytes, dlg.Password); lastPassword = dlg.Password; break; }
                         catch (WrongPasswordException) { retry = true; }
                     }
                 }
@@ -401,11 +420,13 @@ namespace DeliveryCheck
             files.Clear();
             RenderFiles();
             results = null;
+            lastPassword = null;
             vehiclesBox.Clear();
             slackBox.Clear(); searchBox.Clear();
             ResetUndo();
             grid.Rows.Clear();
             RenderFilters();
+            UpdateTotals();
             SetStatus("모두 지웠어요.");
         }
 
@@ -428,6 +449,14 @@ namespace DeliveryCheck
         }
 
         void RenderAll() { RenderFilters(); RenderGrid(); }
+
+        void UpdateTotals()
+        {
+            if (results == null) { totals.Text = ""; return; }
+            var picked = Picked();
+            var t = Rules.Totals(picked ?? VisibleRows());
+            totals.Text = $"{(picked != null ? "체크한" : "현재 목록")} {t.Count}대 합계 · 주유비 {t.Amount:N0}원 · 탁송비 {t.Fee:N0}원 · 부가세 {t.Vat:N0}원";
+        }
 
         static string Money(bool has, double v) => has ? v.ToString("N0") : "";
 
@@ -473,6 +502,7 @@ namespace DeliveryCheck
                 grid.ResumeLayout();
             }
             finally { rendering = false; }
+            UpdateTotals();
         }
 
         void RefreshRow(Result r)
@@ -484,6 +514,7 @@ namespace DeliveryCheck
                     if (row.Tag == r) FillRow(row, r);
             }
             finally { rendering = false; }
+            UpdateTotals();
         }
 
         void OnFilter(object sender, EventArgs e)
@@ -557,6 +588,7 @@ namespace DeliveryCheck
         {
             if (rendering || e.RowIndex < 0 || e.ColumnIndex < 0 || e.ColumnIndex > CDone) return;
             if (!recordingChecks && checkDragStart != null && !checkDragging) ResetUndo();
+            if (e.ColumnIndex == CPick) UpdateTotals();
             if (e.ColumnIndex != CDone) return;
             var row = grid.Rows[e.RowIndex];
             var r = (Result)row.Tag;
@@ -625,6 +657,17 @@ namespace DeliveryCheck
             foreach (var r in results.Where(r => marked.Contains(r.Plate))) r.Copied = true;
             foreach (DataGridViewRow row in grid.Rows) PaintRow(row, (Result)row.Tag);
             SetStatus($"차량번호 {rows.Count}대를 복사했어요.");
+        }
+
+        void OnCopyTable(object sender, EventArgs e)
+        {
+            if (results == null) { MessageBox.Show(this, "먼저 [차량 조회]를 눌러 주세요.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            var rows = Rules.Unique(Picked() ?? VisibleRows());
+            if (rows.Count == 0) { SetStatus("현재 목록에 복사할 차량이 없어요."); return; }
+            int pending = rows.Count(Rules.Unresolved);
+            if (pending > 0 && MessageBox.Show(this, $"{pending}대는 일정 또는 탁송비용을 아직 고르지 않아서 그 칸이 비어 있어요. 그대로 복사할까요?", Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            if (TryCopy(Rules.TableText(rows))) SetStatus($"{rows.Count}대를 표로 복사했어요. 엑셀이나 슬랙에 붙여넣으면 돼요.");
         }
 
         // ───────────── 슬랙봇 답변 · 되돌리기 ─────────────

@@ -704,6 +704,19 @@ namespace DeliveryCheck
             return new SlackOutcome { Applied = applied, Issues = issues };
         }
 
+        // 합계: 같은 차량번호는 한 번만 더해요. 확인 중·빈칸은 빼요.
+        public static (int Count, double Amount, double Fee, double Vat) Totals(IEnumerable<Result> rows)
+        {
+            var list = Unique(rows);
+            return (list.Count,
+                list.Where(r => r.HasAmount && !r.SlackPending).Sum(r => r.Amount),
+                list.Where(r => r.HasFee && !Unresolved(r)).Sum(r => r.Fee),
+                list.Where(r => r.HasVat && !Unresolved(r)).Sum(r => r.Vat));
+        }
+
+        // 표 복사: 머리글 + 줄마다 탭 구분 (엑셀·슬랙에 그대로 붙여넣기). 숫자는 쉼표 없이.
+        public static string TableText(List<Result> rows) => TextExport(rows).TrimStart('\uFEFF');
+
         // 렌톡 문의 목록 복사 (제주 출발·캐리어탁송은 이미 빠져 있어요)
         public static string InquiryText(List<Result> rows) => "[일반차량]\n" + string.Join("\n", rows.Select(r => r.Plate));
     }

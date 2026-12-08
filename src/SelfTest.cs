@@ -94,6 +94,11 @@ namespace DeliveryCheck
                 Eq(Rules.SlackValue("1,000 / 확인중 = 1,000", out slackAmount), 0, "확인 중인 항목이 있는 합계 답변");
                 Eq(Rules.StatusLabel(Find(rs, "44자5555")), "확인 중", "슬랙 확인 중");
 
+                var t = Rules.Totals(rs.Where(x => Rules.Includes(x, "confirmed")));
+                Expect(t.Count == 4 && t.Amount == 35000 + 12350 + 5000 + 15000 && t.Fee == 50000 + 40000 + 30000 + 60000 && t.Vat == 18000, $"합계 (값 {t})");
+                string table = Rules.TableText(rs.Take(2).ToList());
+                Expect(table.StartsWith("탁송일정\t차량번호") && table.Split(new[] { "\r\n" }, StringSplitOptions.None).Length == 3 && table.Contains("\t35000\t50000\t5000\t"), "표 복사 형식");
+
                 string expected = new UTF8Encoding(false).GetString(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(dir.TrimEnd('\\', '/')), "expected_export.txt")));
                 string actual = Rules.TextExport(rs);
                 File.WriteAllText(Path.Combine(outDir, "actual_export.txt"), actual, new UTF8Encoding(false));
