@@ -99,6 +99,38 @@ namespace DeliveryCheck
                 string table = Rules.TableText(rs.Take(2).ToList());
                 Expect(table.StartsWith("탁송일정\t차량번호") && table.Split(new[] { "\r\n" }, StringSplitOptions.None).Length == 3 && table.Contains("\t35000\t50000\t5000\t"), "표 복사 형식");
 
+                // 차량목록: 여러 가지 표기
+                var lineCases = new (string Line, string Want)[]
+                {
+                    ("１２가３４５６", "12가3456"), ("1. 123가4567", "123가4567"), ("• 123가4567", "123가4567"),
+                    ("123가4567 (렌트)", "123가4567"), ("홍길동123가4567", "123가4567"), ("2026.11.20 08:00 123가4567", "123가4567@2026-11-20 08:00"),
+                    ("2026-11-20 08:00 123가4567", "123가4567@2026-11-20 08:00"), ("서울 12가 3456", "서울12가3456"), ("12가3456, 34나5678", "12가3456|34나5678"),
+                    ("12ㄴㅏ3456", "12나3456"), ("탁송 목록", ""),
+                };
+                foreach (var c in lineCases)
+                    Eq(string.Join("|", Rules.ParseInput(c.Line).Vehicles.Select(v => v.Plate + (v.Date.Length > 0 ? "@" + v.Date : ""))), c.Want, "차량목록: " + c.Line);
+
+                // 업체 파일: 제목 공백·차량번호 공백·전각 숫자
+                var spaced = Rules.ReadSheets(XlsxReader.Read(File.ReadAllBytes(Path.Combine(dir, "b_openmile_header_spaces.xlsx")), 100100), "b2.xlsx");
+                Eq(string.Join(",", spaced.Records.Select(x => x.Plate + ":" + x.Cost)), "12나3456:12345,34다5678:5000", "업체 파일: 제목·차량번호 공백, 전각 숫자");
+
+                // 탁송일자 표기 (최신 기록을 고를 때 써요)
+                foreach (var d in new[] { "2026-11-24", "2026. 11. 24", "2026.11.24.", "2026년 11월 24일", "2026/11/24 09:30" })
+                    Eq(Rules.DateText(d), "2026-11-24", "탁송일자: " + d);
+                Eq(Rules.ScheduleDateTime("2026년 11월 24일 오전 9시 30분"), "2026-11-24 09:30", "탁송일정: 년월일 시분");
+
+                // 슬랙 답변 표기
+                foreach (var (line, want) in new[] { ("56라7890 - 15,000", 15000.0), ("56라7890: 15000", 15000.0), ("56라7890 15000원", 15000.0),
+                    ("• 56라7890 - 15,000", 15000.0), ("56라 7890 - 15000", 15000.0), ("56라7890 - 15000원입니다", 15000.0), ("56라7890 - 없음", 0.0),
+                    ("56라7890 - 1만5천원", 15000.0), ("56라7890 → 15,000", 15000.0), ("56라7890 - 1,000 / 2,000 = 3,000", 3000.0) })
+                {
+                    var one = new List<Result> { new Result { Plate = "56라7890", CInquiry = true, Status = "slack" } };
+                    var res = Rules.ApplySlackReplies(line, one);
+                    Expect(res.Applied == 1 && one[0].Amount == want, $"슬랙 답변: {line} (값 {one[0].Amount})");
+                }
+                var bad = new List<Result> { new Result { Plate = "56라7890", CInquiry = true, Status = "slack" } };
+                Eq(Rules.ApplySlackReplies("56라7890 - 만원쯤", bad).Applied, 0, "슬랙 답변: 모르는 값은 반영하지 않음");
+
                 string expected = new UTF8Encoding(false).GetString(File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(dir.TrimEnd('\\', '/')), "expected_export.txt")));
                 string actual = Rules.TextExport(rs);
                 File.WriteAllText(Path.Combine(outDir, "actual_export.txt"), actual, new UTF8Encoding(false));

@@ -96,7 +96,14 @@ namespace DeliveryCheck
 
     static class Rules
     {
-        static readonly Regex PlateRe = new Regex(@"^(?:[가-힣]{2})?\d{2,3}[가-힣]\d{4}$");
+        static readonly Regex PlateRe = new Regex(@"^(?:[가-힣]{2})?[0-9]{2,3}[가-힣][0-9]{4}$");
+        // 글 속 차량번호 (지역 이름은 실제 지역만: "홍길동123가4567"의 "길동"을 지역으로 읽지 않게)
+        static readonly Regex PlateInText = new Regex(
+            @"(?<![0-9])((?:(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)\s*)?[0-9]{2,3}\s*[가-힣]\s*[0-9]{4})(?![0-9])");
+
+        // 전각 숫자(０-９)는 보통 숫자로 바꿔요. (NFKC는 자모까지 바꿔서 쓰지 않아요)
+        static string HalfDigits(string s) => Regex.Replace(s ?? "", "[\\uFF10-\\uFF19]", m => ((char)(m.Value[0] - 0xFF10 + '0')).ToString());
+        static string HeaderKey(string s) => Regex.Replace(Clean(s), @"\s", "");
         static readonly Regex DayRe = new Regex(@"^\d{4}-\d{2}-\d{2}$");
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -109,7 +116,7 @@ namespace DeliveryCheck
 
         public static string Plate(string value)
         {
-            string s = Regex.Replace((value ?? "").Normalize(NormalizationForm.FormC), @"[\s\u200b\uFEFF]", "");
+            string s = Regex.Replace(HalfDigits(value).Normalize(NormalizationForm.FormC), @"[\s\u200b\uFEFF]", "");
             var m = Regex.Match(s, @"^([가-힣]{2})?(\d{2,3})(.*)$");
             if (!m.Success) return s;
             string rest = m.Groups[3].Value;
@@ -133,22 +140,34 @@ namespace DeliveryCheck
             var seen = new HashSet<string>();
             foreach (string raw in Regex.Split(text ?? "", "\r\n|[\r\n\u2028\u2029]"))
             {
-                string s = Regex.Replace(raw.Trim().Normalize(NormalizationForm.FormC), "[–‑−]", "-");
+                string s = Regex.Replace(HalfDigits(raw).Trim().Normalize(NormalizationForm.FormC), "[\\u2010-\\u2015\\u2212\\uFF0D]", "-");
+                s = Regex.Replace(s, @"^(?:[-*•·▶►▪◦]\s*|\(?[0-9]{1,2}[.)]\s+)", "").Trim();   // 글머리·번호 목록
                 if (s.Length == 0 || s.StartsWith("전체")) continue;
                 string date = "";
-                var m = Regex.Match(s, @"^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})");
+                var m = Regex.Match(s, @"^([0-9]{4})\s*[-./]\s*([0-9]{1,2})\s*[-./]\s*([0-9]{1,2})\.?\s+([0-9]{1,2}):([0-9]{2})");
                 if (m.Success)
                 {
                     int y = int.Parse(m.Groups[1].Value), mo = int.Parse(m.Groups[2].Value), d = int.Parse(m.Groups[3].Value);
                     int h = int.Parse(m.Groups[4].Value), mi = int.Parse(m.Groups[5].Value);
                     if (y < 1 || mo < 1 || mo > 12 || d < 1 || d > DateTime.DaysInMonth(y, mo) || h > 23 || mi > 59) { r.Invalid.Add(raw); continue; }
-                    date = $"{m.Groups[1].Value}-{m.Groups[2].Value}-{m.Groups[3].Value} {m.Groups[4].Value}:{m.Groups[5].Value}";
+                    date = $"{y:0000}-{mo:00}-{d:00} {h:00}:{mi:00}";
                     s = s.Substring(m.Length);
                 }
                 string p = Plate(s);
-                if (!Valid(p)) { r.Invalid.Add(raw); continue; }
-                r.Vehicles.Add(new Vehicle { Id = r.Vehicles.Count, Plate = p, Date = date, Raw = raw });
-                seen.Add(p);
+                var plates = new List<string>();
+                if (Valid(p)) plates.Add(p);
+                else   // 메모가 붙은 줄("123가4567 (렌트)")이나 여러 대("12가3456, 34나5678")는 줄 속 차량번호를 꺼내요
+                    foreach (Match pm in PlateInText.Matches(s))
+                    {
+                        string q = Plate(pm.Groups[1].Value);
+                        if (Valid(q) && !plates.Contains(q)) plates.Add(q);
+                    }
+                if (plates.Count == 0) { r.Invalid.Add(raw); continue; }
+                foreach (string q in plates)
+                {
+                    r.Vehicles.Add(new Vehicle { Id = r.Vehicles.Count, Plate = q, Date = plates.Count == 1 ? date : "", Raw = raw });
+                    seen.Add(q);
+                }
             }
             r.Duplicates = r.Vehicles.Count - seen.Count;
             return r;
@@ -190,7 +209,7 @@ namespace DeliveryCheck
             string t = v.Trim();
             if (Regex.IsMatch(t, @"^\d{5}(?:\.\d+)?$") && double.TryParse(t, NumberStyles.Float, Inv, out double n) && n > 1000 && n < 100000)
                 return Epoch.AddMilliseconds(JsRound(n * 86400000.0)).ToString("yyyy-MM-dd", Inv);
-            var m = Regex.Match(t, @"^(\d{4})[./-](\d{1,2})[./-](\d{1,2})");
+            var m = Regex.Match(t, @"^(\d{4})\s*(?:[./-]|년)\s*(\d{1,2})\s*(?:[./-]|월)\s*(\d{1,2})");
             if (m.Success) return m.Groups[1].Value + "-" + m.Groups[2].Value.PadLeft(2, '0') + "-" + m.Groups[3].Value.PadLeft(2, '0');
             if (Regex.IsMatch(t, @"^\d{8}$")) return t.Substring(0, 4) + "-" + t.Substring(4, 2) + "-" + t.Substring(6, 2);
             return t;
@@ -236,7 +255,7 @@ namespace DeliveryCheck
             if (Regex.IsMatch(raw, @"^\d{4,5}(?:\.\d+)?$") && double.TryParse(raw, NumberStyles.Float, Inv, out double n) && n >= 1000 && n < 100000)
                 return ExcelDateTime(n);
             string t = Regex.Replace(raw.Normalize(NormalizationForm.FormKC), @"[\u200b-\u200D\u2060\uFEFF]", "").Trim();
-            var m = Regex.Match(t, @"^(\d{4})\s*[./\-]\s*(\d{1,2})\s*[./\-]\s*(\d{1,2})\.?(?:\s*\([월화수목금토일]\))?(?:\s*T?\s*(.*))?$");
+            var m = Regex.Match(t, @"^(\d{4})\s*(?:[./\-]|년)\s*(\d{1,2})\s*(?:[./\-]|월)\s*(\d{1,2})\s*일?\.?(?:\s*\([월화수목금토일]\))?(?:\s*T?\s*(.*))?$");
             if (m.Success)
             {
                 string day = m.Groups[1].Value + "-" + m.Groups[2].Value.PadLeft(2, '0') + "-" + m.Groups[3].Value.PadLeft(2, '0');
@@ -301,7 +320,7 @@ namespace DeliveryCheck
         }
 
         static string Get(string[] row, Dictionary<string, int> header, string key) =>
-            header.TryGetValue(key, out int j) ? Clean(Str(row, j)) : "";
+            header.TryGetValue(HeaderKey(key), out int j) ? Clean(Str(row, j)) : "";
 
         public static VendorFile ReadSheets(List<Sheet> sheets, string name)
         {
@@ -315,10 +334,11 @@ namespace DeliveryCheck
                 {
                     var h = new Dictionary<string, int>();
                     var row = sheet.Rows[i];
-                    for (int j = 0; j < row.Length; j++) { string k = Clean(row[j]); if (!h.ContainsKey(k)) h[k] = j; }
-                    if (h.ContainsKey("출발지 차량번호") && h.ContainsKey("운행상태") && h.ContainsKey("출발지 주소(현재차량 상세위치)")) vendor = "C";
-                    else if (h.ContainsKey("차량번호") && h.ContainsKey("상태") && h.ContainsKey("주유/부대비용 총액")) vendor = "A";
-                    else if (h.ContainsKey("차량번호") && h.ContainsKey("상태") && h.ContainsKey("주유비")) vendor = "B";
+                    for (int j = 0; j < row.Length; j++) { string k = HeaderKey(row[j]); if (!h.ContainsKey(k)) h[k] = j; }
+                    bool Has(params string[] keys) => keys.All(k => h.ContainsKey(HeaderKey(k)));
+                    if (Has("출발지 차량번호", "운행상태", "출발지 주소(현재차량 상세위치)")) vendor = "C";
+                    else if (Has("차량번호", "상태", "주유/부대비용 총액")) vendor = "A";
+                    else if (Has("차량번호", "상태", "주유비")) vendor = "B";
                     else continue;
                     header = h; hi = i; break;
                 }
@@ -631,9 +651,18 @@ namespace DeliveryCheck
         static int SlackSingleValue(string value, out double amount)
         {
             amount = 0;
-            string token = value.Trim();
+            string token = Regex.Replace(value.Trim(), @"\s*(?:입니다|이에요|예요)\.?$", "").Trim();
             if (Regex.Replace(token, @"\s+", "") == "확인중") return 2;
-            if (token.ToUpperInvariant() == "X") return 1;
+            if (token.ToUpperInvariant() == "X" || token == "없음") return 1;
+            var ko = Regex.Match(Regex.Replace(token, @"\s", ""), "^(?:([0-9]+)만)?(?:([0-9])천)?([0-9]+)?원?$");
+            if (ko.Success && (ko.Groups[1].Success || ko.Groups[2].Success))   // "1만5천원", "5천원"
+            {
+                double sum = (ko.Groups[1].Success ? double.Parse(ko.Groups[1].Value) * 10000 : 0)
+                    + (ko.Groups[2].Success ? double.Parse(ko.Groups[2].Value) * 1000 : 0)
+                    + (ko.Groups[3].Success ? double.Parse(ko.Groups[3].Value) : 0);
+                amount = Round10(sum);
+                return 1;
+            }
             var m = Regex.Match(token, @"^(?:₩\s*)?(?<number>[0-9]+|[0-9]{1,3}(?<separator>[,.])[0-9]{3}(?:\k<separator>[0-9]{3})*)\s*원?$");
             if (!m.Success) return 0;
             if (!double.TryParse(Regex.Replace(m.Groups["number"].Value, "[,.]", ""), NumberStyles.None, Inv, out double n) || n > 9007199254740991.0) return 0;
@@ -668,7 +697,9 @@ namespace DeliveryCheck
             {
                 string line = lines[index].Trim().Normalize(NormalizationForm.FormKC);
                 if (line.Length == 0) continue;
-                var split = Regex.Match(line, @"^(.+?)\s*[-–—−]\s*(.+)$");
+                line = Regex.Replace(line, @"^(?:[-*•·▶►▪◦]\s*|\(?[0-9]{1,2}[.)]\s+)", "").Trim();   // 글머리·번호 목록
+                // "차량번호 - 값", "차량번호: 값", "차량번호 → 값", "차량번호 값"
+                var split = Regex.Match(line, @"^((?:[가-힣]{2}\s*)?[0-9]{2,3}\s*[가-힣]\s*[0-9]{4})\s*(?:[-–—−:：→]|=>|->)?\s*(.+)$");
                 string key = split.Success ? Plate(split.Groups[1].Value) : "";
                 double amount = 0;
                 int kind = split.Success ? SlackValue(split.Groups[2].Value, out amount) : 0;
