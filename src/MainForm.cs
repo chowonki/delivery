@@ -74,10 +74,23 @@ namespace DeliveryCheck
         }
     }
 
+    // ── 결과 표: Ctrl+C로 복사하는 동안을 알려 줘요 (금액 칸을 쉼표 없이 내보내려고) ──
+    sealed class ResultGrid : DataGridView
+    {
+        public bool Copying { get; private set; }
+
+        public override DataObject GetClipboardContent()
+        {
+            Copying = true;
+            try { return base.GetClipboardContent(); }
+            finally { Copying = false; }
+        }
+    }
+
     // ── 메인 화면 ──
     sealed class MainForm : Form
     {
-        const int CPick = 0, CDone = 1, CSchedule = 2, CPlate = 3, CAmount = 4, CFee = 5, CVat = 6, CStatus = 8;
+        internal const int CPick = 0, CDone = 1, CSchedule = 2, CPlate = 3, CAmount = 4, CFee = 5, CVat = 6, CStatus = 8;
         const int MaxFileBytes = 40 * 1024 * 1024;
 
         static readonly string[] FilterKeys = { "all", "confirmed", "progress", "jeju", "carrier", "slack", "slack-replies", "review" };
@@ -86,7 +99,7 @@ namespace DeliveryCheck
         RichTextBox vehiclesBox, slackBox;
         Label vehiclesInfo;
         ListView fileList;
-        DataGridView grid;
+        ResultGrid grid;
         readonly List<RadioButton> filterButtons = new List<RadioButton>();
         TextBox searchBox;
         ToolStripStatusLabel status, totals;
@@ -209,7 +222,7 @@ namespace DeliveryCheck
             filterBar.Controls.Add(searchBox);
 
             // 결과 표
-            grid = new DataGridView
+            grid = new ResultGrid
             {
                 Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
                 RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.CellSelect, BackgroundColor = SystemColors.Window,
@@ -237,6 +250,7 @@ namespace DeliveryCheck
             grid.CellValueChanged += OnCheckChanged;
             grid.SortCompare += OnSortCompare;
             grid.CellToolTipTextNeeded += OnTip;
+            grid.CellFormatting += OnCopyFormatting;
 
             // 아래: 슬랙 답변 · 복사
             var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(10, 4, 10, 6), ColumnCount = 2 };
@@ -458,14 +472,28 @@ namespace DeliveryCheck
             totals.Text = $"{(picked != null ? "체크한" : "현재 목록")} {t.Count}대 합계 · 주유비 {t.Amount:N0}원 · 탁송비 {t.Fee:N0}원 · 부가세 {t.Vat:N0}원";
         }
 
-        static string Money(bool has, double v) => has ? v.ToString("N0") : "";
+        // 금액 칸에 보이는 글자예요. plain이면 쉼표 없이 숫자만 돌려줘요 (복사용).
+        internal static string MoneyText(Result r, int column, bool plain)
+        {
+            string Num(bool has, double v) => !has ? "" : plain ? Rules.Plain(v) : v.ToString("N0");
+            if (column == CAmount) return r.SlackPending ? "확인 중" : Num(r.HasAmount, r.Amount);
+            if (column == CFee) return r.ScheduleConflict ? "일정 선택 후 표시" : r.FeeConflict ? "탁송비용 중첩 · 선택 필요 ▾" : Num(r.HasFee, r.Fee);
+            return r.ScheduleConflict || r.FeeConflict ? "" : Num(r.HasVat, r.Vat);
+        }
+
+        // Ctrl+C로 칸을 복사할 때: 금액 칸은 화면 표시(35,000)와 달리 쉼표 없이 숫자만(35000) 내보내요.
+        void OnCopyFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (!grid.Copying || e.RowIndex < 0 || e.ColumnIndex < CAmount || e.ColumnIndex > CVat) return;
+            if (!(grid.Rows[e.RowIndex].Tag is Result r)) return;
+            e.Value = MoneyText(r, e.ColumnIndex, true);
+            e.FormattingApplied = true;
+        }
 
         void FillRow(DataGridViewRow row, Result r)
         {
             string schedule = r.ScheduleConflict ? "중첩 일정 · 선택 필요 ▾" : r.Schedule;
-            string fee = r.ScheduleConflict ? "일정 선택 후 표시" : r.FeeConflict ? "탁송비용 중첩 · 선택 필요 ▾" : Money(r.HasFee, r.Fee);
-            string vat = r.ScheduleConflict || r.FeeConflict ? "" : Money(r.HasVat, r.Vat);
-            string amount = r.SlackPending ? "확인 중" : Money(r.HasAmount, r.Amount);
+            string fee = MoneyText(r, CFee, false), vat = MoneyText(r, CVat, false), amount = MoneyText(r, CAmount, false);
             object[] v = { null, r.Done, schedule, r.Plate, amount, fee, vat, r.Meaning, Rules.StatusLabel(r), r.Date, r.Vendor, r.CarrierType, r.Origin, Rules.Notes(r), r.Sources };
             for (int i = 1; i < v.Length; i++) row.Cells[i].Value = v[i];
             row.Tag = r;
