@@ -98,6 +98,10 @@ namespace DeliveryCheck
                 Expect(t.Count == 4 && t.Amount == 35000 + 12350 + 5000 + 15000 && t.Fee == 50000 + 40000 + 30000 + 60000 && t.Vat == 18000, $"합계 (값 {t})");
                 string table = Rules.TableText(rs.Take(2).ToList());
                 Expect(table.StartsWith("탁송일정\t차량번호") && table.Split(new[] { "\r\n" }, StringSplitOptions.None).Length == 3 && table.Contains("\t35000\t50000\t5000\t"), "표 복사 형식");
+                Eq(MainForm.MoneyText(Find(rs, "123가4567"), MainForm.CAmount, true), "35000", "Ctrl+C 복사: 주유비는 쉼표 없이 숫자만");
+                Eq(MainForm.MoneyText(Find(rs, "123가4567"), MainForm.CFee, true) + "/" + MainForm.MoneyText(Find(rs, "123가4567"), MainForm.CVat, true), "50000/5000", "Ctrl+C 복사: 탁송비용·부가세도 숫자만");
+                Eq(MainForm.MoneyText(Find(rs, "123가4567"), MainForm.CAmount, false), 35000.0.ToString("N0"), "화면 표시는 구분점 그대로");
+                Eq(MainForm.MoneyText(Find(rs, "44자5555"), MainForm.CAmount, true), "확인 중", "Ctrl+C 복사: 확인 중인 칸은 글자 그대로");
 
                 // 차량목록: 여러 가지 표기
                 var lineCases = new (string Line, string Want)[]
