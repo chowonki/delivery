@@ -1,6 +1,7 @@
 // 탁송체크 화면
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -74,10 +75,125 @@ namespace DeliveryCheck
         }
     }
 
+    // ── 열 필터: 값을 골라서 걸러 보기 (엑셀의 필터처럼) ──
+    sealed class FilterDialog : Form
+    {
+        const string AllItem = "(모두 선택)";
+        readonly TextBox search;
+        readonly CheckedListBox list;
+        readonly Button ok;
+        readonly List<string> values;
+        readonly Dictionary<string, bool> on = new Dictionary<string, bool>();
+        List<string> shown = new List<string>();
+        bool syncing;
+
+        // 확인을 눌렀을 때 고른 값들
+        public HashSet<string> Chosen { get; private set; }
+
+        // current가 null이면 아직 거르지 않은 열이에요 (모두 체크).
+        public FilterDialog(string column, List<string> values, HashSet<string> current)
+        {
+            this.values = values;
+            foreach (string v in values) on[v] = current == null || current.Contains(v);
+            Text = column + " 필터";
+            Font = new Font("맑은 고딕", 9.75f);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = ShowInTaskbar = ShowIcon = false;
+            StartPosition = FormStartPosition.Manual;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(300, 372);
+            var label = new Label { Text = "보려는 값만 체크해 주세요.", Location = new Point(12, 10), Size = new Size(276, 20) };
+            search = new TextBox { Location = new Point(12, 34), Width = 276 };
+            list = new CheckedListBox { Location = new Point(12, 66), Size = new Size(276, 256), IntegralHeight = false, CheckOnClick = true, HorizontalScrollbar = true };
+            ok = new Button { Text = "확인", DialogResult = DialogResult.OK, Location = new Point(12, 334), Width = 84 };
+            var clear = new Button { Text = "필터 지우기", DialogResult = DialogResult.Abort, Location = new Point(102, 334), Width = 100, Enabled = current != null };
+            var cancel = new Button { Text = "취소", DialogResult = DialogResult.Cancel, Location = new Point(208, 334), Width = 80 };
+            AcceptButton = ok; CancelButton = cancel;
+            Controls.AddRange(new Control[] { label, search, list, ok, clear, cancel });
+            search.TextChanged += (s, e) => Fill();
+            list.ItemCheck += OnItemCheck;
+            FormClosing += (s, e) =>
+            {
+                if (DialogResult != DialogResult.OK) return;
+                // 검색해서 골랐으면 보이는 값 중 체크한 것만 남겨요.
+                Chosen = new HashSet<string>((search.Text.Trim().Length > 0 ? shown : values).Where(v => on[v]));
+            };
+            Fill();
+        }
+
+        void Fill()
+        {
+            string q = search.Text.Trim();
+            shown = values.Where(v => q.Length == 0 || v.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+            syncing = true;
+            try
+            {
+                list.BeginUpdate();
+                list.Items.Clear();
+                if (shown.Count > 0) list.Items.Add(AllItem, AllState());
+                foreach (string v in shown) list.Items.Add(v, on[v]);
+                list.EndUpdate();
+            }
+            finally { syncing = false; }
+            ok.Enabled = shown.Any(v => on[v]);
+        }
+
+        CheckState AllState()
+        {
+            int n = shown.Count(v => on[v]);
+            return n == 0 ? CheckState.Unchecked : n == shown.Count ? CheckState.Checked : CheckState.Indeterminate;
+        }
+
+        void OnItemCheck(object sender, ItemCheckEventArgs e)
+        {
+            if (syncing) return;
+            syncing = true;
+            try
+            {
+                if (e.Index == 0)   // (모두 선택): 보이는 값을 한꺼번에
+                {
+                    bool value = e.CurrentValue != CheckState.Checked;
+                    e.NewValue = value ? CheckState.Checked : CheckState.Unchecked;
+                    for (int i = 0; i < shown.Count; i++)
+                    {
+                        on[shown[i]] = value;
+                        list.SetItemChecked(i + 1, value);
+                    }
+                }
+                else
+                {
+                    on[shown[e.Index - 1]] = e.NewValue == CheckState.Checked;
+                    list.SetItemCheckState(0, AllState());
+                }
+            }
+            finally { syncing = false; }
+            ok.Enabled = shown.Any(v => on[v]);
+        }
+    }
+
     // ── 결과 표: Ctrl+C로 복사하는 동안을 알려 줘요 (금액 칸을 쉼표 없이 내보내려고) ──
     sealed class ResultGrid : DataGridView
     {
         public bool Copying { get; private set; }
+
+        // 머리글 오른쪽 끝의 ▾ (열 필터) 단추
+        public Func<int, bool> Filterable;
+        public event Action<int> FilterRequested;
+        public int FilterButtonWidth => Math.Max(16, 18 * DeviceDpi / 96);
+
+        protected override void OnColumnHeaderMouseClick(DataGridViewCellMouseEventArgs e)
+        {
+            int column = e.ColumnIndex;
+            bool onButton = e.Button == MouseButtons.Left && column >= 0 && Columns[column].Width >= FilterButtonWidth + 4
+                && e.X >= Columns[column].Width - FilterButtonWidth;
+            if (column >= 0 && Filterable != null && Filterable(column) && (onButton || e.Button == MouseButtons.Right))
+            {
+                // 정렬하지 않고 필터 창을 열어요 (마우스 처리가 끝난 뒤에).
+                BeginInvoke(new Action(() => FilterRequested?.Invoke(column)));
+                return;
+            }
+            base.OnColumnHeaderMouseClick(e);
+        }
 
         public override DataObject GetClipboardContent()
         {
@@ -90,7 +206,8 @@ namespace DeliveryCheck
     // ── 메인 화면 ──
     sealed class MainForm : Form
     {
-        internal const int CPick = 0, CDone = 1, CSchedule = 2, CPlate = 3, CAmount = 4, CFee = 5, CVat = 6, CStatus = 8;
+        internal const int CPick = GridText.Pick, CDone = GridText.Done, CSchedule = GridText.Schedule, CPlate = GridText.Plate,
+            CAmount = GridText.Amount, CFee = GridText.Fee, CVat = GridText.Vat, CStatus = GridText.Status;
         const int MaxFileBytes = 40 * 1024 * 1024;
 
         static readonly string[] FilterKeys = { "all", "confirmed", "progress", "jeju", "carrier", "slack", "slack-replies", "review" };
@@ -103,13 +220,15 @@ namespace DeliveryCheck
         readonly List<RadioButton> filterButtons = new List<RadioButton>();
         TextBox searchBox;
         ToolStripStatusLabel status, totals;
-        Button undoButton;
+        Button undoButton, clearFiltersButton;
 
         readonly List<VendorFile> files = new List<VendorFile>();
         List<Result> results;
         ParsedInput parsed;
         string filter = "all";
-        bool rendering;
+        // 열 필터: 열 번호 → 보여 줄 값들
+        readonly Dictionary<int, HashSet<string>> columnFilters = new Dictionary<int, HashSet<string>>();
+        bool rendering, bulkChecks;
         string lastPassword;   // 실행 중에만 기억해요 (파일·설정에 남기지 않아요)
 
         // 체크 칸 끌어서 여러 줄 체크
@@ -220,6 +339,10 @@ namespace DeliveryCheck
             searchBox = new TextBox { Width = 140, Margin = new Padding(0, 2, 0, 0) };
             searchBox.TextChanged += (s, e) => RenderGrid();
             filterBar.Controls.Add(searchBox);
+            clearFiltersButton = MakeButton("열 필터 지우기", OnClearColumnFilters);
+            clearFiltersButton.Margin = new Padding(12, 0, 0, 6);
+            clearFiltersButton.Enabled = false;
+            filterBar.Controls.Add(clearFiltersButton);
 
             // 결과 표
             grid = new ResultGrid
@@ -229,12 +352,25 @@ namespace DeliveryCheck
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None,
                 ClipboardCopyMode = DataGridViewClipboardCopyMode.EnableWithoutHeaderText, EditMode = DataGridViewEditMode.EditOnEnter,
             };
-            foreach (string title in new[] { "선택", "완료" })
-                grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = title, Width = 44, SortMode = DataGridViewColumnSortMode.NotSortable });
+            grid.Columns.Add(new DataGridViewCheckBoxColumn
+            {
+                HeaderText = "선택", Width = CheckHeaderWidth("선택", 0), SortMode = DataGridViewColumnSortMode.NotSortable,
+                ToolTipText = "머리글을 누르면 보이는 줄을 모두 선택하거나 모두 풀어요.",
+            });
+            grid.Columns.Add(new DataGridViewCheckBoxColumn
+            {
+                HeaderText = "완료", Width = CheckHeaderWidth("완료", grid.FilterButtonWidth), SortMode = DataGridViewColumnSortMode.NotSortable,
+                ToolTipText = "머리글을 누르면 보이는 줄을 모두 완료 표시하거나 모두 풀어요. ▾를 누르면 완료·미완료로 걸러 봐요.",
+            });
             int[] widths = { 130, 92, 120, 96, 80, 140, 150, 120, 80, 90, 200, 220, 220 };
             for (int i = 0; i < Rules.Headers.Length; i++)
             {
-                var c = new DataGridViewTextBoxColumn { HeaderText = Rules.Headers[i], Width = widths[i], ReadOnly = true, SortMode = DataGridViewColumnSortMode.Automatic };
+                var c = new DataGridViewTextBoxColumn
+                {
+                    HeaderText = Rules.Headers[i], Width = widths[i] + grid.FilterButtonWidth, ReadOnly = true, SortMode = DataGridViewColumnSortMode.Automatic,
+                    ToolTipText = "머리글을 누르면 정렬해요. ▾를 누르면(또는 오른쪽 단추) 값을 골라서 걸러 봐요.",
+                };
+                c.HeaderCell.Style.Padding = new Padding(0, 0, grid.FilterButtonWidth, 0);   // ▾ 단추 자리
                 if (i >= 2 && i <= 4) c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
                 grid.Columns.Add(c);
             }
@@ -251,6 +387,10 @@ namespace DeliveryCheck
             grid.SortCompare += OnSortCompare;
             grid.CellToolTipTextNeeded += OnTip;
             grid.CellFormatting += OnCopyFormatting;
+            grid.Filterable = column => column >= CDone;
+            grid.FilterRequested += ShowColumnFilter;
+            grid.ColumnHeaderMouseClick += OnHeaderClick;
+            grid.CellPainting += OnHeaderPainting;
 
             // 아래: 슬랙 답변 · 복사
             var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(10, 4, 10, 6), ColumnCount = 2 };
@@ -282,6 +422,10 @@ namespace DeliveryCheck
             Controls.Add(strip);
         }
 
+        // '선택'·'완료' 머리글 너비: 체크 칸 + 글자 (+ ▾ 단추)
+        int CheckHeaderWidth(string text, int button) =>
+            5 + 16 * grid.DeviceDpi / 96 + 2 + TextRenderer.MeasureText(text, Font).Width + 6 + button;
+
         void SetStatus(string text) => status.Text = text;
 
         // ───────────── 입력 ─────────────
@@ -297,6 +441,7 @@ namespace DeliveryCheck
             if (results == null) return;
             results = null;
             ResetUndo();
+            ResetColumnFilters();
             grid.Rows.Clear();
             RenderFilters();
             UpdateTotals();
@@ -423,6 +568,7 @@ namespace DeliveryCheck
                 return;
             }
             slackBox.Clear();
+            ResetColumnFilters();
             RenderAll();
             SetStatus($"조회 완료 · 차량번호 {Rules.Unique(results).Count}대 · 입력 중복 {parsed.Duplicates}건"
                 + (parsed.Invalid.Count > 0 ? $" · 형식 오류로 뺀 줄 {parsed.Invalid.Count}개" : ""));
@@ -438,6 +584,7 @@ namespace DeliveryCheck
             vehiclesBox.Clear();
             slackBox.Clear(); searchBox.Clear();
             ResetUndo();
+            ResetColumnFilters();
             grid.Rows.Clear();
             RenderFilters();
             UpdateTotals();
@@ -445,11 +592,13 @@ namespace DeliveryCheck
         }
 
         // ───────────── 표시 ─────────────
-        List<Result> VisibleRows()
+        // exceptColumn: 그 열의 필터는 빼고 봐요 (필터 창에 고를 값을 보여 줄 때)
+        List<Result> VisibleRows(int exceptColumn = -1)
         {
             if (results == null) return new List<Result>();
             string q = Regex.Replace(searchBox.Text, @"\s", "");
-            return results.Where(r => Rules.Includes(r, filter) && (q.Length == 0 || r.Plate.Contains(q))).ToList();
+            return results.Where(r => Rules.Includes(r, filter) && (q.Length == 0 || r.Plate.Contains(q))
+                && GridText.Passes(r, columnFilters, exceptColumn)).ToList();
         }
 
         void RenderFilters()
@@ -468,18 +617,11 @@ namespace DeliveryCheck
         {
             if (results == null) { totals.Text = ""; return; }
             var picked = Picked();
-            var t = Rules.Totals(picked ?? VisibleRows());
+            var t = Rules.Totals(picked ?? ShownRows());
             totals.Text = $"{(picked != null ? "체크한" : "현재 목록")} {t.Count}대 합계 · 주유비 {t.Amount:N0}원 · 탁송비 {t.Fee:N0}원 · 부가세 {t.Vat:N0}원";
         }
 
-        // 금액 칸에 보이는 글자예요. plain이면 쉼표 없이 숫자만 돌려줘요 (복사용).
-        internal static string MoneyText(Result r, int column, bool plain)
-        {
-            string Num(bool has, double v) => !has ? "" : plain ? Rules.Plain(v) : v.ToString("N0");
-            if (column == CAmount) return r.SlackPending ? "확인 중" : Num(r.HasAmount, r.Amount);
-            if (column == CFee) return r.ScheduleConflict ? "일정 선택 후 표시" : r.FeeConflict ? "탁송비용 중첩 · 선택 필요 ▾" : Num(r.HasFee, r.Fee);
-            return r.ScheduleConflict || r.FeeConflict ? "" : Num(r.HasVat, r.Vat);
-        }
+        internal static string MoneyText(Result r, int column, bool plain) => GridText.MoneyText(r, column, plain);
 
         // Ctrl+C로 칸을 복사할 때: 금액 칸은 화면 표시(35,000)와 달리 쉼표 없이 숫자만(35000) 내보내요.
         void OnCopyFormatting(object sender, DataGridViewCellFormattingEventArgs e)
@@ -492,10 +634,8 @@ namespace DeliveryCheck
 
         void FillRow(DataGridViewRow row, Result r)
         {
-            string schedule = r.ScheduleConflict ? "중첩 일정 · 선택 필요 ▾" : r.Schedule;
-            string fee = MoneyText(r, CFee, false), vat = MoneyText(r, CVat, false), amount = MoneyText(r, CAmount, false);
-            object[] v = { null, r.Done, schedule, r.Plate, amount, fee, vat, r.Meaning, Rules.StatusLabel(r), r.Date, r.Vendor, r.CarrierType, r.Origin, Rules.Notes(r), r.Sources };
-            for (int i = 1; i < v.Length; i++) row.Cells[i].Value = v[i];
+            row.Cells[CDone].Value = r.Done;
+            for (int i = CSchedule; i < row.Cells.Count; i++) row.Cells[i].Value = GridText.Text(r, i);
             row.Tag = r;
             PaintRow(row, r);
         }
@@ -527,9 +667,13 @@ namespace DeliveryCheck
                     FillRow(grid.Rows[i], r);
                     grid.Rows[i].Cells[CPick].Value = false;
                 }
+                // 정렬해 둔 열이 있으면 다시 그릴 때도 그 순서를 지켜요.
+                if (grid.SortedColumn != null && grid.Rows.Count > 0)
+                    grid.Sort(grid.SortedColumn, grid.SortOrder == SortOrder.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending);
                 grid.ResumeLayout();
             }
             finally { rendering = false; }
+            grid.Invalidate();
             UpdateTotals();
         }
 
@@ -551,6 +695,146 @@ namespace DeliveryCheck
             if (!rb.Checked) return;
             filter = (string)rb.Tag;
             RenderGrid();
+        }
+
+        // ───────────── 전체 선택 · 열 필터 ─────────────
+        void ResetColumnFilters()
+        {
+            columnFilters.Clear();
+            UpdateColumnFilterUi();
+        }
+
+        void UpdateColumnFilterUi()
+        {
+            if (clearFiltersButton == null) return;
+            clearFiltersButton.Enabled = columnFilters.Count > 0;
+            clearFiltersButton.Text = columnFilters.Count > 0 ? $"열 필터 지우기 ({columnFilters.Count})" : "열 필터 지우기";
+            grid.Invalidate();
+        }
+
+        void OnClearColumnFilters(object sender, EventArgs e)
+        {
+            if (columnFilters.Count == 0) return;
+            ResetColumnFilters();
+            RenderGrid();
+            SetStatus("열 필터를 모두 지웠어요.");
+        }
+
+        // 머리글의 ▾ (또는 오른쪽 단추): 그 열의 값을 골라서 걸러 봐요.
+        void ShowColumnFilter(int column)
+        {
+            if (results == null) { SetStatus("먼저 [차량 조회]를 눌러 주세요."); return; }
+            string name = grid.Columns[column].HeaderText;
+            columnFilters.TryGetValue(column, out HashSet<string> current);
+            var values = GridText.Values(VisibleRows(column), column);
+            using (var dlg = new FilterDialog(name, values, current))
+            {
+                var cell = grid.GetCellDisplayRectangle(column, -1, true);
+                var at = grid.PointToScreen(new Point(Math.Max(cell.Left, 0), cell.Bottom));
+                var area = Screen.FromControl(grid).WorkingArea;
+                dlg.Location = new Point(Math.Max(area.Left, Math.Min(at.X, area.Right - dlg.Width)), Math.Max(area.Top, Math.Min(at.Y, area.Bottom - dlg.Height)));
+                var answer = dlg.ShowDialog(this);
+                // 모두 골랐으면 거르지 않는 것과 같아요 (null).
+                HashSet<string> next = answer == DialogResult.Abort ? null
+                    : answer != DialogResult.OK || dlg.Chosen == null || dlg.Chosen.Count == 0 ? current
+                    : dlg.Chosen.Count == values.Count ? null : dlg.Chosen;
+                if (next == current || (next != null && current != null && next.SetEquals(current))) return;   // 바뀐 게 없으면 그대로 둬요
+                if (next == null) columnFilters.Remove(column);
+                else columnFilters[column] = next;
+            }
+            UpdateColumnFilterUi();
+            RenderGrid();
+            SetStatus(columnFilters.ContainsKey(column)
+                ? $"'{name}' 열을 걸러서 {grid.Rows.Count}줄을 보여 줘요. [열 필터 지우기]로 모두 풀 수 있어요."
+                : $"'{name}' 열 필터를 풀었어요.");
+        }
+
+        // '선택'·'완료' 머리글을 누르면 보이는 줄을 모두 체크하거나 모두 풀어요 (되돌리기 가능).
+        void OnHeaderClick(object sender, DataGridViewCellMouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || (e.ColumnIndex != CPick && e.ColumnIndex != CDone) || grid.Rows.Count == 0) return;
+            int column = e.ColumnIndex;
+            grid.EndEdit();
+            bool value = HeaderCheckState(column) != CheckState.Checked;
+            ResetUndo();
+            recordingChecks = bulkChecks = true;
+            try
+            {
+                foreach (DataGridViewRow row in grid.Rows)
+                {
+                    var cell = row.Cells[column];
+                    if (cell.Value is bool b && b == value) continue;
+                    oldChecks[cell] = !value;
+                    cell.Value = value;
+                }
+            }
+            finally { recordingChecks = bulkChecks = false; }
+            grid.RefreshEdit();   // 편집 중인 현재 칸도 바뀐 값으로 다시 보여 줘요
+            int changed = oldChecks.Count;
+            undoButton.Enabled = changed > 0;
+            grid.InvalidateCell(column, -1);
+            UpdateTotals();
+            string what = column == CPick ? "선택" : "완료 표시";
+            SetStatus(value ? $"보이는 {grid.Rows.Count}줄을 모두 {what}했어요. [작업 되돌리기]로 되돌릴 수 있어요."
+                : $"{what}를 모두 풀었어요 ({changed}줄). [작업 되돌리기]로 되돌릴 수 있어요.");
+        }
+
+        CheckState HeaderCheckState(int column)
+        {
+            int n = 0;
+            foreach (DataGridViewRow row in grid.Rows)
+                if (row.Cells[column].Value is bool b && b) n++;
+            return n == 0 ? CheckState.Unchecked : n == grid.Rows.Count ? CheckState.Checked : CheckState.Indeterminate;
+        }
+
+        // 머리글 그리기: '선택'·'완료'에는 전체 선택 체크 칸, 걸러 볼 수 있는 열에는 ▾ 단추
+        void OnHeaderPainting(object sender, DataGridViewCellPaintingEventArgs e)
+        {
+            if (e.RowIndex != -1 || e.ColumnIndex < 0) return;
+            int column = e.ColumnIndex;
+            bool filterable = grid.Filterable(column);
+            int button = filterable ? grid.FilterButtonWidth : 0;
+            var cell = e.CellBounds;
+            if (cell.Width < button + 4) { filterable = false; button = 0; }   // 좁힌 열에는 ▾를 그리지 않아요
+            var clip = e.Graphics.Clip;
+            e.Graphics.SetClip(cell, System.Drawing.Drawing2D.CombineMode.Intersect);
+            try { PaintHeader(e, column, filterable, button); }
+            finally { e.Graphics.Clip = clip; clip.Dispose(); }
+            e.Handled = true;
+        }
+
+        void PaintHeader(DataGridViewCellPaintingEventArgs e, int column, bool filterable, int button)
+        {
+            var cell = e.CellBounds;
+            if (column <= CDone)
+            {
+                e.Paint(e.ClipBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border);
+                var state = HeaderCheckState(column);
+                var box = state == CheckState.Checked ? System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal
+                    : state == CheckState.Indeterminate ? System.Windows.Forms.VisualStyles.CheckBoxState.MixedNormal
+                    : System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal;
+                Size glyph = CheckBoxRenderer.GetGlyphSize(e.Graphics, box);
+                var at = new Point(cell.Left + 5, cell.Top + (cell.Height - glyph.Height) / 2);
+                CheckBoxRenderer.DrawCheckBox(e.Graphics, at, box);
+                var textArea = Rectangle.FromLTRB(at.X + glyph.Width + 2, cell.Top, cell.Right - button - 1, cell.Bottom);
+                TextRenderer.DrawText(e.Graphics, grid.Columns[column].HeaderText, e.CellStyle.Font, textArea, e.CellStyle.ForeColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+            else e.Paint(e.ClipBounds, DataGridViewPaintParts.All);
+
+            if (filterable)
+            {
+                bool active = columnFilters.ContainsKey(column);
+                int side = Math.Min(button - 4, cell.Height - 6);
+                var r = new Rectangle(cell.Right - button + 1, cell.Top + (cell.Height - side) / 2, side, side);
+                using (var back = new SolidBrush(active ? SystemColors.Highlight : SystemColors.Window))
+                    e.Graphics.FillRectangle(back, r);
+                using (var pen = new Pen(active ? SystemColors.Highlight : SystemColors.ControlDark))
+                    e.Graphics.DrawRectangle(pen, r);
+                int cx = r.Left + r.Width / 2, cy = r.Top + r.Height / 2, w = Math.Max(3, side / 4);
+                using (var ink = new SolidBrush(active ? SystemColors.HighlightText : SystemColors.ControlText))
+                    e.Graphics.FillPolygon(ink, new[] { new Point(cx - w, cy - w / 2), new Point(cx + w + 1, cy - w / 2), new Point(cx, cy + w - w / 2 + 1) });
+            }
         }
 
         // 금액 칸은 숫자로 정렬해요 (빈칸·글자는 맨 앞).
@@ -616,7 +900,8 @@ namespace DeliveryCheck
         {
             if (rendering || e.RowIndex < 0 || e.ColumnIndex < 0 || e.ColumnIndex > CDone) return;
             if (!recordingChecks && checkDragStart != null && !checkDragging) ResetUndo();
-            if (e.ColumnIndex == CPick) UpdateTotals();
+            grid.InvalidateCell(e.ColumnIndex, -1);   // 머리글의 전체 선택 체크 칸
+            if (e.ColumnIndex == CPick && !bulkChecks) UpdateTotals();
             if (e.ColumnIndex != CDone) return;
             var row = grid.Rows[e.RowIndex];
             var r = (Result)row.Tag;
@@ -668,6 +953,9 @@ namespace DeliveryCheck
         }
 
         // ───────────── 복사 ─────────────
+        // 지금 표에 보이는 줄 (보이는 순서대로). 합계와 복사는 화면에 보이는 것을 그대로 써요.
+        List<Result> ShownRows() => grid.Rows.Cast<DataGridViewRow>().Select(row => row.Tag).OfType<Result>().ToList();
+
         List<Result> Picked()
         {
             var list = grid.Rows.Cast<DataGridViewRow>().Where(row => row.Cells[CPick].Value is bool b && b).Select(row => (Result)row.Tag).ToList();
@@ -677,7 +965,7 @@ namespace DeliveryCheck
         void OnCopyPlates(object sender, EventArgs e)
         {
             if (results == null) { MessageBox.Show(this, "먼저 [차량 조회]를 눌러 주세요.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            var rows = Rules.Unique(Picked() ?? VisibleRows());
+            var rows = Rules.Unique(Picked() ?? ShownRows());
             if (rows.Count == 0) { SetStatus("현재 목록에 복사할 차량이 없어요."); return; }
             string text = filter == "slack" ? Rules.InquiryText(rows) : string.Join("\n", rows.Select(r => r.Plate));
             if (!TryCopy(text.Replace("\n", "\r\n"))) return;
@@ -690,7 +978,7 @@ namespace DeliveryCheck
         void OnCopyTable(object sender, EventArgs e)
         {
             if (results == null) { MessageBox.Show(this, "먼저 [차량 조회]를 눌러 주세요.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            var rows = Rules.Unique(Picked() ?? VisibleRows());
+            var rows = Rules.Unique(Picked() ?? ShownRows());
             if (rows.Count == 0) { SetStatus("현재 목록에 복사할 차량이 없어요."); return; }
             int pending = rows.Count(Rules.Unresolved);
             if (pending > 0 && MessageBox.Show(this, $"{pending}대는 일정 또는 탁송비용을 아직 고르지 않아서 그 칸이 비어 있어요. 그대로 복사할까요?", Text,
@@ -715,8 +1003,15 @@ namespace DeliveryCheck
             }
             else
             {
-                foreach (var entry in oldChecks)
-                    if (entry.Key.DataGridView == grid) entry.Key.Value = entry.Value;
+                bulkChecks = true;
+                try
+                {
+                    foreach (var entry in oldChecks)
+                        if (entry.Key.DataGridView == grid) entry.Key.Value = entry.Value;
+                }
+                finally { bulkChecks = false; }
+                grid.RefreshEdit();
+                UpdateTotals();
             }
             ResetUndo();
             SetStatus("마지막 작업을 되돌렸어요.");

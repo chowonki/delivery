@@ -1,0 +1,13 @@
+ok   차량번호 자모 합치기
+ok   차량번호 공백 정리
+ok   일정: 오후 표기
+ok   시간: 14시 20분
+ok   10원 반올림
+FAIL 예외: System.IO.DirectoryNotFoundException: Could not find a part of the path '/tmp/claude-0/s/543924222181/scratchpad/harness/--selftest/a_hanbit_encrypted.xlsx'.
+   at Interop.ThrowExceptionForIoErrno(ErrorInfo errorInfo, String path, Boolean isDirError)
+   at Microsoft.Win32.SafeHandles.SafeFileHandle.Open(String path, OpenFlags flags, Int32 mode, Boolean failForSymlink, Boolean& wasSymlink, Func`4 createOpenException)
+   at Microsoft.Win32.SafeHandles.SafeFileHandle.Open(String fullPath, FileMode mode, FileAccess access, FileShare share, FileOptions options, Int64 preallocationSize, UnixFileMode openPermissions, Int64& fileLength, UnixFileMode& filePermissions, Boolean failForSymlink, Boolean& wasSymlink, Func`4 createOpenException)
+   at System.IO.File.OpenHandle(String path, FileMode mode, FileAccess access, FileShare share, FileOptions options, Int64 preallocationSize)
+   at System.IO.File.ReadAllBytes(String path)
+   at DeliveryCheck.SelfTest.Run(String dir, String outDir) in /home/user/delivery/src/SelfTest.cs:line 40
+실패 1건

@@ -103,6 +103,25 @@ namespace DeliveryCheck
                 Eq(MainForm.MoneyText(Find(rs, "123가4567"), MainForm.CAmount, false), 35000.0.ToString("N0"), "화면 표시는 구분점 그대로");
                 Eq(MainForm.MoneyText(Find(rs, "44자5555"), MainForm.CAmount, true), "확인 중", "Ctrl+C 복사: 확인 중인 칸은 글자 그대로");
 
+                // 열 필터 (이 시점: 90바1111 첫 줄은 일정을 골랐고, 44자5555는 확인 중)
+                Eq(string.Join("|", GridText.Values(rs, 10)), string.Join("|", rs.Select(x => GridText.FilterValue(x, 10)).Distinct().OrderBy(x => x == GridText.Blank ? 1 : 0).ThenBy(x => x, StringComparer.CurrentCulture)), "열 필터: 업체 값 목록 (빈칸은 맨 뒤)");
+                Eq(GridText.FilterValue(Find(rs, "11사2222"), 10), GridText.Blank, "열 필터: 빈칸 값");
+                var byVendor = new Dictionary<int, HashSet<string>> { [10] = new HashSet<string> { GridText.FilterValue(Find(rs, "123가4567"), 10) } };
+                Expect(GridText.Passes(Find(rs, "123가4567"), byVendor) && !GridText.Passes(Find(rs, "11사2222"), byVendor), "열 필터: 고른 값만 통과");
+                Expect(GridText.Passes(Find(rs, "11사2222"), byVendor, 10), "열 필터: 그 열을 빼고 보면 통과");
+                byVendor[GridText.Status] = new HashSet<string> { "미조회" };
+                Eq(rs.Count(x => GridText.Passes(x, byVendor)), 0, "열 필터: 여러 열은 모두 맞아야 통과");
+                Eq(rs.Count(x => GridText.Passes(x, new Dictionary<int, HashSet<string>> { [GridText.Status] = new HashSet<string> { "미조회" } })), 1, "열 필터: 조회 상태 = 미조회");
+                var doneRow = Find(rs, "123가4567");
+                doneRow.Done = true;
+                Eq(string.Join("|", GridText.Values(rs, GridText.Done)), "미완료|완료", "열 필터: 완료 열 값");
+                Eq(rs.Count(x => GridText.Passes(x, new Dictionary<int, HashSet<string>> { [GridText.Done] = new HashSet<string> { "완료" } })), 1, "열 필터: 완료한 줄만");
+                doneRow.Done = false;
+                var money = GridText.Values(rs, GridText.Amount);
+                Expect(money.IndexOf(5000.0.ToString("N0")) < money.IndexOf(12350.0.ToString("N0")) && money.IndexOf(12350.0.ToString("N0")) < money.IndexOf(35000.0.ToString("N0"))
+                    && money.IndexOf(35000.0.ToString("N0")) < money.IndexOf("확인 중") && money[money.Count - 1] == GridText.Blank, "열 필터: 금액은 숫자 순서, 글자 다음에 빈칸 (" + string.Join("|", money) + ")");
+                Eq(GridText.Text(Find(rs, "123가4567"), GridText.Plate) + "/" + GridText.Text(Find(rs, "123가4567"), GridText.Fee), "123가4567/" + 50000.0.ToString("N0"), "표 칸 글자");
+
                 // 차량목록: 여러 가지 표기
                 var lineCases = new (string Line, string Want)[]
                 {
